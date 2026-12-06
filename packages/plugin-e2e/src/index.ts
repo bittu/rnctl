@@ -94,7 +94,7 @@ let cleanup: (() => void) | undefined;
 
 export default definePlugin({
   name: '@rnctl/plugin-e2e',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Maestro and Detox flow discovery and execution',
   async setup(ctx: PluginContext) {
     // shortcut: Detox uses a fixed e2e/config.json path; generated configs and app builds are not wired.

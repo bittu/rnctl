@@ -34,8 +34,8 @@ Unlike monolithic tools, **`rnctl` is 100% plugin-driven**. Every built-in capab
 * **Runtime & Language:** Node.js (v26.4+ for the TUI/CLI) / Bun + TypeScript (Strict Mode)
 * **Monorepo Tooling:** pnpm Workspaces + Turborepo
 * **Background Daemon & IPC:** Fastify + WebSockets (`ws`) + Unix Domain Sockets / Localhost HTTP
-* **Terminal UI (TUI):** OpenTUI (`@opentui/core` + `@opentui/react`) — mouse, scrollboxes and tab/side-menu primitives; fixed viewport
-* **Local Web Dashboard:** React 19 + Vite + Tailwind CSS + Lucide Icons
+* **Terminal UI (TUI):** OpenTUI (`@opentui/core` + `@opentui/react`) — mouse, scrollboxes and tab/side-menu primitives; fixed viewport; Node >=26.4
+* **Local Web Dashboard:** React 19 + Vite 8 + Tailwind 4 (@tailwindcss/vite); nine sections matching the TUI
 * **Process & CLI Execution:** `execa` + `node-pty` (for interactive terminal passthrough)
 * **Schema & Config Validation:** `zod`
 * **Testing:** Vitest
@@ -128,7 +128,7 @@ rnctl/
 * `rnctl` — Launches the interactive TUI dashboard.
 * `rnctl web` — Opens the local browser dashboard.
 * `rnctl up` — Boots default simulator/emulator, starts Metro, and runs the app.
-* `rnctl logs --level error` — Streams filtered unified logs directly to stdout.
+* `rnctl logs --level error` — Planned: stream filtered unified logs directly to stdout (currently a placeholder; use the dashboard Logs tab).
 * `rnctl nuke` — Runs interactive cache, `node_modules`, Gradle, and DerivedData cleanup.
 * `rnctl plugin create <name>` — Scaffolds a new plugin with TypeScript boilerplate.
 

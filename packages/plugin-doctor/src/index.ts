@@ -12,10 +12,10 @@ export interface DoctorCheck {
 
 export default definePlugin({
   name: '@rnctl/plugin-doctor',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Environment diagnostics and cache cleanup',
   async setup(ctx) {
-    // shortcut: the nuke command is not implemented; no files are deleted.
+    // shortcut: the nuke command lists targets by default and requires --dry-run or --yes to act.
     const probe = async (name: string, command: string, args: string[]): Promise<DoctorCheck> => {
       try {
         const result = await ctx.processes.exec(command, args);

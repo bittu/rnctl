@@ -20,7 +20,7 @@ interface Session {
 
 export default definePlugin({
   name: '@rnctl/plugin-logs',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Unified native + JS log multiplexing',
   async setup(ctx) {
     // shortcut: network inspection belongs to the Phase 3 network plugin; no fake stream here.

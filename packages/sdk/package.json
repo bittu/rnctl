@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/sdk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Public plugin API and shared types for rnctl",
   "type": "module",
   "main": "./dist/index.js",

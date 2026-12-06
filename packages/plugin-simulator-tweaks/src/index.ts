@@ -65,7 +65,7 @@ async function booted(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-simulator-tweaks',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Simulator and emulator environment tweaks',
   async setup(ctx) {
     // shortcut: Android mock push needs root/FCM credentials; custom GPS routes need newer simctl flags.

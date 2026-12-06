@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-storage",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Read AsyncStorage and SQLite from React Native app containers",
   "type": "module",
   "main": "./dist/index.js",

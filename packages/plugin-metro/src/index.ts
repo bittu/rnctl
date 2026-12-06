@@ -4,7 +4,7 @@ const PROCESS_ID = 'metro';
 
 export default definePlugin({
   name: '@rnctl/plugin-metro',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Metro bundler and app build supervision',
   async setup(ctx) {
     // shortcut: Expo project detection is not implemented; Metro CLI is assumed.

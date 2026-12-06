@@ -49,7 +49,7 @@ async function main(): Promise<void> {
   program
     .name('rnctl')
     .description('One mission control for React Native')
-    .version('0.1.0');
+    .version('0.2.0');
 
   for (const command of daemon.commands()) {
     program

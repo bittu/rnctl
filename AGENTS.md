@@ -108,13 +108,13 @@ export default definePlugin({
   2. `@rnctl/plugin-metro`: Start/stop Metro (`--reset-cache`), reload JS (`r`) and Dev Menu (`d`) via stdin.
   3. `@rnctl/plugin-logs`: Ring-buffer of `process:stdout`/`process:stderr` events exposed via `logs.list` / `logs.clear`.
   4. `@rnctl/plugin-devices`, `@rnctl/plugin-doctor`: real simctl/adb discovery and environment probes.
-  5. `@rnctl/tui` & `rnctl` CLI: OpenTUI dashboard with fixed viewport, scrollboxes, mouse support and tabbed screens; CLI commands (`rnctl`, `rnctl devices`, `rnctl metro`, `rnctl nuke`, `rnctl web`, `rnctl up`).
-* **[ ] Phase 1.5 — Interaction & UX (user-requested, see section 7):** side menu, per-device action menus, per-source log tabs, project/package.json awareness, startup logo and non-RN warning.
+  5. `@rnctl/tui` & `rnctl` CLI: OpenTUI dashboard with fixed viewport, scrollboxes, mouse support and tabbed screens; CLI commands (`rnctl`, `devices`, `metro`, `nuke`, `broadcast`, `mcp`, `plugin`, `web`, `up`, `logs` placeholder). `@rnctl/web` serves the same nine sections in the browser.
+* **[x] Phase 1.5 — Interaction & UX (user-requested, see section 7):** side menu, per-device action menus, per-source log tabs, project/package.json awareness, startup logo and non-RN warning.
 * **[x] Phase 2 — Daily Accelerators:**
   1. `[x]` `@rnctl/plugin-broadcast`: reload, deep-link and dark-mode across all booted devices, exposed over RPC and `rnctl broadcast`.
   2. `[x]` `@rnctl/plugin-doctor`: safe `nuke` with whitelisted targets, preview/dry-run, explicit confirmation and reclaimed-space stats.
   3. `[x]` `@rnctl/plugin-simulator-tweaks`: iOS/Android location, appearance, status-bar, network, battery and mock-push controls with per-target availability.
-* **[~] Phase 3 — Deep Inspection:**
+* **[x] Phase 3 — Deep Inspection:**
   1. `[x]` `@rnctl/plugin-network`: zero-SDK network capture via Metro's CDP inspector proxy (RN 0.83+), with a Network tab in the TUI.
   2. `[x]` `@rnctl/plugin-storage`: AsyncStorage/SQLite viewer with a TUI explorer, app termination before copy, backups and confirmed key writes. MMKV remains unsupported (no parser/encryption key).
   3. `[x]` `@rnctl/plugin-perf`: crash collection (logcat crash buffer / iOS `.ips`), `metro-symbolicate` integration and Android `dumpsys gfxinfo` FPS sampling, with a TUI Perf screen.

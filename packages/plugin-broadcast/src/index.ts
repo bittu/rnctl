@@ -44,7 +44,7 @@ async function bootedDevices(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-broadcast',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Broadcast actions to all booted React Native devices',
   async setup(ctx) {
     // shortcut: iOS JS reload needs a simulator UI bridge; Metro reload covers JS, Android uses input text.

@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-metro",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Metro bundler and app build supervision",
   "type": "module",
   "main": "./dist/index.js",

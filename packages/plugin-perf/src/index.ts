@@ -71,7 +71,7 @@ let timer: ReturnType<typeof setInterval> | undefined;
 
 export default definePlugin({
   name: '@rnctl/plugin-perf',
-  version: '0.1.0',
+  version: '0.2.0',
   description: 'Crash collection, symbolication and frame-rate sampling',
   async setup(ctx: PluginContext) {
     // shortcut: native tombstones need adb root and CDP CPU tracing needs an exclusive debugger session.

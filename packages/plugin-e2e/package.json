@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-e2e",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Discover and run Maestro and Detox end-to-end flows",
   "type": "module",
   "main": "./dist/index.js",
