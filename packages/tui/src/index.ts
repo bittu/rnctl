@@ -3,9 +3,10 @@
  * the active screen's content does. All state lives in Dashboard, so switching
  * screens keeps the device list, selection, log buffer, Metro status and health.
  *
- * Screens: 1-9 or [/] or ←/→ or click · devices: ↑/↓ or click · r reload · d dev
- * menu · s start · x stop · c clear logs · i environment · b boot · p shutdown ·
- * f install app · a run app · broadcast: r/d/t · tweaks: ↑↓ target, letter actions ·
+ * Screens: 1-9 or [/] or ←/→ or click · devices: ↑/↓ or click · b boot · p shutdown ·
+ * f install app · a run app · c cold boot · e erase (typed confirmation) · v reverse ·
+ * n create device · r reload · d dev menu · s start · x stop · c clear logs elsewhere ·
+ * i environment · broadcast: r/d/t · tweaks: ↑↓ target, letter actions ·
  * e2e: m/t framework, ↑↓ flow, Enter run, x cancel · q/Ctrl+C quit.
  */
 import {
@@ -26,7 +27,8 @@ type DeviceFilter = 'all' | 'ios' | 'android';
 type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
 type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSourcemap' | 'perfStack' | 'perfApp'
-  | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig';
+  | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig'
+  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
 interface BroadcastItem { id: string; platform: string; ok: boolean; message: string }
@@ -142,6 +144,9 @@ function oneLine(value: string | undefined, max: number): string {
 
 const MAX_LOGS = 200;
 const NETWORK_SESSION_ID = 'network';
+const DEVICE_REFRESH_METHODS = new Set([
+  'devices.boot', 'devices.shutdown', 'devices.coldBoot', 'devices.erase', 'devices.create',
+]);
 const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'devices', label: 'Devices', key: '1' },
   { id: 'logs', label: 'Logs', key: '2' },
@@ -288,21 +293,28 @@ function wiredAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function DeviceActions({ device, width, prompt, promptValue, onBoot, onShutdown, onInstall, onRunApp, onReload, onMenu, onStart, onStop }: {
+function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onColdBoot, onErase, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
   device: DeviceInfo | undefined;
   width: number;
+  compact: boolean;
   prompt: PromptKind | null;
   promptValue: string;
+  createPlatform: Platform | null;
   onBoot: () => void;
   onShutdown: () => void;
   onInstall: () => void;
   onRunApp: () => void;
+  onColdBoot: () => void;
+  onErase: () => void;
+  onReverse: () => void;
+  onCreate: () => void;
+  onSelectCreatePlatform: (platform: Platform) => void;
   onReload: () => void;
   onMenu: () => void;
   onStart: () => void;
   onStop: () => void;
 }): ReactNode {
-  if (!device) {
+  if (!device && prompt === null) {
     return createElement(
       'box',
       { width, flexShrink: 0, backgroundColor: C.surface, paddingX: 1, paddingY: 1, overflow: 'hidden' },
@@ -310,8 +322,50 @@ function DeviceActions({ device, width, prompt, promptValue, onBoot, onShutdown,
       t('Select a device to see actions.', { fg: C.muted, dim: true }),
     );
   }
-  const booted = device.state === 'booted';
+  const booted = device?.state === 'booted';
   // No file picker in the TUI: install takes a typed path, run takes a typed bundle/package id.
+  const promptRows: ReactNode[] = prompt === 'deviceErase'
+    ? [
+      t('⚠ DESTRUCTIVE', { fg: C.bad, bold: true }),
+      t('Erases ALL data', { fg: C.bad, truncate: true }),
+      t('Type erase then ↵:', { fg: C.warn }),
+      t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+      t('esc = cancel', { fg: C.muted, dim: true }),
+    ]
+    : prompt === 'deviceCreatePlatform'
+      ? [
+        t('New device platform', { fg: C.muted }),
+        wiredAction(`i iOS${createPlatform === 'ios' ? ' ✓' : ''}`, createPlatform === 'ios' ? 'good' : 'accent', () => onSelectCreatePlatform('ios')),
+        wiredAction(`a Android${createPlatform === 'android' ? ' ✓' : ''}`, createPlatform === 'android' ? 'good' : 'accent', () => onSelectCreatePlatform('android')),
+        t('i/a then ↵ · esc cancel', { fg: C.muted, dim: true }),
+      ]
+      : prompt === 'deviceCreateName'
+        ? [
+          t(`New ${createPlatform === 'ios' ? 'iOS' : 'Android'} name`, { fg: C.muted }),
+          t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+          t('↵ create · esc cancel', { fg: C.muted, dim: true }),
+        ]
+        : [
+          t(prompt === 'installApp' ? 'Install path' : prompt === 'deepLink' ? 'Deep link URL' : 'Bundle / package', { fg: C.muted }),
+          t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+          t('↵ ok · esc cancel', { fg: C.muted, dim: true }),
+        ];
+  // shortcut: an 80x24 rail fits seven rows; Metro controls stay on screen 3 and global keys.
+  const deviceActions: ReactNode[] = [
+    wiredAction(booted ? 'p Shutdown' : 'b Boot', booted ? 'warn' : 'good', booted ? onShutdown : onBoot),
+    wiredAction('f Install app', 'accent', onInstall),
+    wiredAction('a Run app', 'accent', onRunApp),
+    wiredAction('c Cold boot', 'warn', onColdBoot),
+    wiredAction('e Erase', 'bad', onErase),
+    wiredAction('v Reverse', 'accent', onReverse),
+    wiredAction('n Create', 'accent', onCreate),
+    ...(compact ? [] : [
+      wiredAction('r JS reload', 'accent', onReload),
+      wiredAction('d Dev menu', 'warn', onMenu),
+      wiredAction('s Metro start', 'good', onStart),
+      wiredAction('x Stop', 'bad', onStop),
+    ]),
+  ];
   return createElement(
     'box',
     {
@@ -324,23 +378,15 @@ function DeviceActions({ device, width, prompt, promptValue, onBoot, onShutdown,
       overflow: 'hidden',
     },
     t('Actions', { bold: true }),
-    t(cut(device.name, width - 2), { fg: C.muted }),
+    t(cut(device?.name ?? (prompt?.startsWith('deviceCreate') ? 'New device' : ''), width - 2), { fg: C.muted }),
     prompt === null ? createElement(
       'box',
       { key: 'device-actions', flexDirection: 'column', flexShrink: 0 },
-      wiredAction(booted ? 'p Shutdown' : 'b Boot', booted ? 'warn' : 'good', booted ? onShutdown : onBoot),
-      wiredAction('f Install app', 'accent', onInstall),
-      wiredAction('a Run app', 'accent', onRunApp),
-      wiredAction('r JS reload', 'accent', onReload),
-      wiredAction('d Dev menu', 'warn', onMenu),
-      wiredAction('s Metro start', 'good', onStart),
-      wiredAction('x Stop', 'bad', onStop),
+      deviceActions,
     ) : createElement(
       'box',
       { key: 'prompt', flexDirection: 'column', flexShrink: 0 },
-      t(prompt === 'installApp' ? 'Install path' : prompt === 'deepLink' ? 'Deep link URL' : 'Bundle / package', { fg: C.muted }),
-      t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
-      t('↵ ok · esc cancel', { fg: C.muted, dim: true }),
+      promptRows,
     ),
   );
 }
@@ -1194,6 +1240,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [active, setActive] = useState<ScreenId>('devices');
   const [prompt, setPrompt] = useState<PromptKind | null>(null);
   const [promptValue, setPromptValue] = useState('');
+  const [createPlatform, setCreatePlatform] = useState<Platform | null>(null);
   const [selectedScript, setSelectedScript] = useState<string | null>(null);
   const [sources, setSources] = useState<LogSource[]>([]);
   const [sessions, setSessions] = useState<LogSession[]>([]);
@@ -1777,7 +1824,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       .then((result) => {
         if (!mounted.current) return;
         setNotice({ text: result.message || (result.ok ? 'done' : 'failed'), tone: result.ok ? 'good' : 'bad' });
-        if (result.ok && (method === 'devices.boot' || method === 'devices.shutdown')) refreshDevices();
+        if (result.ok && DEVICE_REFRESH_METHODS.has(method)) refreshDevices();
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `${method}: ${reasonText(reason)}`, tone: 'bad' });
@@ -1952,10 +1999,11 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const startPrompt = (kind: PromptKind): void => {
-    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf');
+    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate');
     const tweakPrompt = kind.startsWith('tweak');
     if (tweakPrompt && !tweakSelected) { setNotice({ text: 'Select a tweak target first', tone: 'warn' }); return; }
     if (!deviceFree && !tweakPrompt && !selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
+    if (kind === 'deviceCreatePlatform') setCreatePlatform(null);
     setPrompt(kind);
     setPromptValue('');
   };
@@ -1964,6 +2012,15 @@ function Dashboard({ client }: { client: RpcClient }) {
     const value = promptValue.trim();
     if (!value) { setNotice({ text: 'Enter a value first', tone: 'warn' }); return; }
     if (!prompt) return;
+    // Erase and platform choice submit through their own gated handlers, never this generic path.
+    if (prompt === 'deviceErase' || prompt === 'deviceCreatePlatform') return;
+    if (prompt === 'deviceCreateName') {
+      const platform = createPlatform;
+      setPrompt(null);
+      setCreatePlatform(null);
+      if (platform) invokeDevice('devices.create', { platform, name: value });
+      return;
+    }
     if (prompt === 'deepLink') {
       if (!value.includes(':')) { setNotice({ text: 'Enter a URL, e.g. https://…', tone: 'warn' }); return; }
       runBroadcast('broadcast.deepLink', { url: value }, 'Deep link');
@@ -2063,6 +2120,40 @@ function Dashboard({ client }: { client: RpcClient }) {
     const name = key.name;
     if (prompt) {
       key.preventDefault();
+      // Keep the typed character's case; key.name lowercases shifted letters.
+      const typed = key.raw.length === 1 && key.raw >= ' ' && key.raw <= '~' ? key.raw : name === 'space' ? ' ' : name;
+      // Destructive gate: only an exact typed "erase" followed by Enter calls the RPC.
+      if (prompt === 'deviceErase') {
+        if (name === 'escape' || name === 'esc') {
+          setPrompt(null);
+          setNotice({ text: 'Erase cancelled — device untouched', tone: 'muted' });
+        } else if (name === 'return' || name === 'enter') {
+          if (promptValue.trim() !== 'erase') {
+            setNotice({ text: 'Type erase to confirm — nothing was erased', tone: 'warn' });
+            return;
+          }
+          setPrompt(null);
+          if (selectedDevice) invokeDevice('devices.erase', { id: selectedDevice.id, platform: selectedDevice.platform });
+        } else if (name === 'backspace') {
+          setPromptValue((current) => current.slice(0, -1));
+        } else if (name.length === 1) {
+          setPromptValue((current) => current + typed);
+        }
+        return;
+      }
+      if (prompt === 'deviceCreatePlatform') {
+        if (name === 'escape' || name === 'esc') {
+          setPrompt(null);
+          setNotice({ text: 'Cancelled', tone: 'muted' });
+        } else if (name === 'i') { setCreatePlatform('ios'); setPromptValue('iOS'); }
+        else if (name === 'a') { setCreatePlatform('android'); setPromptValue('Android'); }
+        else if (name === 'return' || name === 'enter') {
+          if (!createPlatform) { setNotice({ text: 'Choose i for iOS or a for Android', tone: 'warn' }); return; }
+          setPrompt('deviceCreateName');
+          setPromptValue('');
+        }
+        return;
+      }
       if (prompt === 'storageEdit') {
         if (confirmWrite) {
           if (name === 'y' || name === 'Y') submitStorageWrite();
@@ -2072,7 +2163,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         if (name === 'escape' || name === 'esc') cancelStorageEdit();
         else if (name === 'return' || name === 'enter') setConfirmWrite(true);
         else if (name === 'backspace') setPromptValue((current) => current.slice(0, -1));
-        else if (name.length === 1) setPromptValue((current) => current + (name === 'space' ? ' ' : name));
+        else if (name.length === 1) setPromptValue((current) => current + typed);
         return;
       }
       if (name === 'escape' || name === 'esc') {
@@ -2083,7 +2174,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       } else if (name === 'backspace') {
         setPromptValue((current) => current.slice(0, -1));
       } else if (name.length === 1) {
-        setPromptValue((current) => current + (name === 'space' ? ' ' : name));
+        setPromptValue((current) => current + typed);
       }
       return;
     }
@@ -2252,7 +2343,11 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (name === 'p') { invokeDevice('devices.shutdown', params); return; }
       if (name === 'f') { startPrompt('installApp'); return; }
       if (name === 'a') { startPrompt('runApp'); return; }
+      if (name === 'c') { invokeDevice('devices.coldBoot', params); return; }
+      if (name === 'e') { startPrompt('deviceErase'); return; }
+      if (name === 'v') { invokeDevice('devices.reverse', params); return; }
     }
+    if (active === 'devices' && name === 'n') { key.preventDefault(); startPrompt('deviceCreatePlatform'); return; }
     const target = selectedDevice ? selectedDevice.name : 'no device selected';
     switch (name) {
       case 'r': invoke('metro.reload', {}, `JS reload → ${target}`); break;
@@ -2414,12 +2509,19 @@ function Dashboard({ client }: { client: RpcClient }) {
         actions: createElement(DeviceActions, {
           device: selectedDevice,
           width: actionWidth,
+          compact: columns < 120,
           prompt,
           promptValue,
+          createPlatform,
           onBoot: () => { if (selectedDevice) invokeDevice('devices.boot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onShutdown: () => { if (selectedDevice) invokeDevice('devices.shutdown', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onInstall: () => startPrompt('installApp'),
           onRunApp: () => startPrompt('runApp'),
+          onColdBoot: () => { if (selectedDevice) invokeDevice('devices.coldBoot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
+          onErase: () => startPrompt('deviceErase'),
+          onReverse: () => { if (selectedDevice) invokeDevice('devices.reverse', { id: selectedDevice.id, platform: selectedDevice.platform }); },
+          onCreate: () => startPrompt('deviceCreatePlatform'),
+          onSelectCreatePlatform: (platform: Platform) => { setCreatePlatform(platform); setPromptValue(platform === 'ios' ? 'iOS' : 'Android'); },
           onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
           onMenu: () => invoke('metro.devMenu', {}, `Dev menu → ${target}`),
           onStart: () => invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })),
@@ -2493,16 +2595,18 @@ function Dashboard({ client }: { client: RpcClient }) {
         justifyContent: 'center',
       },
       t(`${notice.tone === 'bad' ? '✗' : '›'} ${notice.text}`, { fg: C[notice.tone], truncate: true }),
-      t('1-9/←→ screens · ↑↓ · b/p/f/a device · r/d/t cast · s/x metro · q quit', {
+      t('1-9/←→ screens · ↑↓ · b/p/f/a/c/e/v/n device · r/d/t cast · s/x metro · q quit', {
         fg: C.muted,
         dim: true,
         truncate: true,
       }),
-      t(active === 'tweaks'
-        ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · z reset'
-        : active === 'e2e'
-          ? 'E2E: m/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
-          : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
+      t(active === 'devices'
+        ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app'
+        : active === 'tweaks'
+          ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · z reset'
+          : active === 'e2e'
+            ? 'E2E: m/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
+            : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
         fg: C.muted,
         dim: true,
         truncate: true,

@@ -40,7 +40,7 @@ function setupActions() {
   const ctx = {
     bus: { on: vi.fn(), off: vi.fn(), emit, onAny: vi.fn() },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    processes: { spawn, exec, stop: vi.fn(), write: vi.fn() },
+    processes: { spawn, exec, stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
     registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
     registerCommand: vi.fn(),
   } as unknown as PluginContext;
@@ -55,6 +55,27 @@ describe('device actions', () => {
     expect(result).toEqual({ ok: true, message: 'Emulator starting (pid 99)' });
     expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9']);
     expect(emit).toHaveBeenCalledWith('device:booted', { id: 'Pixel_9', deviceId: 'Pixel_9', platform: 'android' });
+  });
+
+  it('cold boots, erases, creates and reverses ports for Android', async () => {
+    const { ctx, rpcs, exec, spawn } = setupActions();
+    await plugin.setup(ctx);
+
+    expect(await rpcs.get('devices.coldBoot')!.handler({ id: 'Pixel_9', platform: 'android' }))
+      .toMatchObject({ ok: true });
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9']);
+
+    expect(await rpcs.get('devices.erase')!.handler({ id: 'emulator-5554', platform: 'android' }))
+      .toMatchObject({ ok: true });
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'wipe', 'data', 'cache', 'sdcard']);
+
+    expect(await rpcs.get('devices.create')!.handler({ platform: 'android', name: 'Pixel_Test', deviceType: 'pixel_8' }))
+      .toMatchObject({ ok: true });
+    expect(exec).toHaveBeenCalledWith('avdmanager', ['create', 'avd', '-n', 'Pixel_Test', '-k', 'pixel_8', '-d', 'pixel_8']);
+
+    expect(await rpcs.get('devices.reverse')!.handler({ id: 'emulator-5554', platform: 'android', port: 8081 }))
+      .toMatchObject({ ok: true });
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'reverse', 'tcp:8081', 'tcp:8081']);
   });
 
   it('shuts down, installs and runs Android apps via adb', async () => {

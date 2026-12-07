@@ -12,6 +12,13 @@ export default function DevicesSection(): ReactNode {
   const [app, setApp] = useState('');
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
+  const [eraseArmed, setEraseArmed] = useState(false);
+  const [eraseText, setEraseText] = useState('');
+  const [port, setPort] = useState('8081');
+  const [createPlatform, setCreatePlatform] = useState<Platform>('ios');
+  const [createName, setCreateName] = useState('');
+  const [createType, setCreateType] = useState('');
+  const [createRuntime, setCreateRuntime] = useState('');
 
   const visible = devices.filter((device) => deviceFilter === 'all' || device.platform === deviceFilter);
   const groups: Array<{ platform: Platform; devices: Device[] }> = (['ios', 'android'] as const).map((platform) => ({
@@ -22,8 +29,11 @@ export default function DevicesSection(): ReactNode {
   const ordered = groups.flatMap((group) => group.devices);
   const selected = ordered.find((device) => device.id === selectedId) ?? ordered[0];
   const booted = visible.filter((device) => device.state === 'booted').length;
+  const validPort = /^\d+$/.test(port) && Number(port) > 0;
 
   useEffect(() => { refreshDevices(); }, [refreshDevices]);
+  // Never let an armed erase follow a changed selection.
+  useEffect(() => { setEraseArmed(false); setEraseText(''); }, [selected?.id]);
 
   const invoke = async (method: string, params: Record<string, unknown>, label: string, after?: () => void): Promise<void> => {
     setBusy(true);
@@ -36,7 +46,7 @@ export default function DevicesSection(): ReactNode {
         : ok ? `${label} succeeded` : `${label} was refused`;
       setResult({ ok, message });
       notify(`${label}: ${message}`, ok ? 'good' : 'warn');
-      after?.();
+      if (ok) after?.();
     } catch (reason: unknown) {
       const message = reasonText(reason);
       setResult({ ok: false, message });
@@ -44,6 +54,26 @@ export default function DevicesSection(): ReactNode {
     } finally {
       setBusy(false);
     }
+  };
+
+  const doErase = async (): Promise<void> => {
+    if (!selected || eraseText.trim().toLowerCase() !== 'erase') return;
+    setEraseArmed(false);
+    setEraseText('');
+    await invoke('devices.erase', { id: selected.id, platform: selected.platform }, 'Erase', refreshDevices);
+  };
+
+  const doCreate = async (): Promise<void> => {
+    const name = createName.trim();
+    if (!name) return;
+    const type = createType.trim();
+    const runtime = createRuntime.trim();
+    await invoke('devices.create', {
+      platform: createPlatform,
+      name,
+      ...(type ? { deviceType: type } : {}),
+      ...(runtime ? { runtime } : {}),
+    }, 'Create device', refreshDevices);
   };
 
   return (
@@ -75,7 +105,7 @@ export default function DevicesSection(): ReactNode {
                     <button
                       key={device.id}
                       type="button"
-                      onClick={() => { setSelectedId(device.id); setResult(null); }}
+                      onClick={() => { setSelectedId(device.id); setResult(null); setEraseArmed(false); setEraseText(''); }}
                       className={`flex w-full items-center gap-3 rounded px-3 py-2.5 text-left transition-colors ${isSelected ? 'bg-raised' : 'hover:bg-surface'}`}
                     >
                       <span className={`h-2 w-2 shrink-0 rounded-full ${device.state === 'booted' ? 'bg-good' : 'bg-muted/60'}`} />
@@ -115,9 +145,37 @@ export default function DevicesSection(): ReactNode {
                     Boot
                   </Btn>
                 )}
+                <Btn tone="warn" disabled={busy}
+                  onClick={() => void invoke('devices.coldBoot', { id: selected.id, platform: selected.platform }, 'Cold boot', refreshDevices)}>
+                  Cold boot
+                </Btn>
+                <Btn tone="bad" disabled={busy}
+                  onClick={() => { setResult(null); setEraseText(''); setEraseArmed(true); }}>
+                  Erase…
+                </Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload JS</Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
               </div>
+
+              {eraseArmed && (
+                <div className="mt-3 rounded border border-bad/50 bg-bad/5 p-3">
+                  <p className="text-xs font-semibold text-bad">Erase {selected.name}?</p>
+                  <p className="mt-1 text-xs text-warn">
+                    This permanently deletes all data on this device, including installed apps. It cannot be undone.
+                  </p>
+                  <p className="mt-2 text-xs text-warn">
+                    Type <code className="font-mono font-semibold">erase</code> to confirm.
+                  </p>
+                  <div className="mt-2 flex gap-2">
+                    <input className={`${inputClass} max-w-[8rem]`} value={eraseText} placeholder="erase"
+                      aria-label="Type erase to confirm"
+                      onChange={(event) => setEraseText(event.target.value)} />
+                    <Btn solid tone="bad" disabled={busy || eraseText.trim().toLowerCase() !== 'erase'}
+                      onClick={() => void doErase()}>Confirm erase</Btn>
+                    <Btn disabled={busy} onClick={() => { setEraseArmed(false); setEraseText(''); }}>Cancel</Btn>
+                  </div>
+                </div>
+              )}
 
               <div className="mt-5 space-y-4">
                 <Field label="Install app" hint="Path to a .app (iOS) or .apk (Android)">
@@ -138,16 +196,54 @@ export default function DevicesSection(): ReactNode {
                     </Btn>
                   </div>
                 </Field>
+                <Field label="Reverse port" hint="Forward a device TCP port to the host (Android only)">
+                  <div className="flex gap-2">
+                    <input className={inputClass} type="number" min={1} value={port} placeholder="8081"
+                      aria-label="Port to reverse"
+                      onChange={(event) => setPort(event.target.value)} />
+                    <Btn disabled={busy || !validPort}
+                      onClick={() => void invoke('devices.reverse', { id: selected.id, platform: selected.platform, port: Number(port) }, `Reverse tcp:${port}`)}>
+                      Reverse port
+                    </Btn>
+                  </div>
+                </Field>
               </div>
-
-              {result && (
-                <p className={`mt-5 rounded px-3 py-2 font-mono text-xs ${result.ok ? 'bg-good/10 text-good' : 'bg-bad/10 text-bad'}`}>
-                  {result.message}
-                </p>
-              )}
-              <p className={`mt-3 text-[11px] ${TONE_CLASS.muted}`}>Results come from the daemon; no status is assumed.</p>
             </>
           )}
+
+          {result && (
+            <p className={`mt-5 rounded px-3 py-2 font-mono text-xs ${result.ok ? 'bg-good/10 text-good' : 'bg-bad/10 text-bad'}`}>
+              {result.message}
+            </p>
+          )}
+          <p className={`mt-3 text-[11px] ${TONE_CLASS.muted}`}>Results come from the daemon; no status is assumed.</p>
+
+          <div className="mt-6 space-y-3 border-t border-line pt-4">
+            <h4 className="font-display text-sm font-semibold text-inktext">Create device</h4>
+            <Field label="Platform">
+              <div className="flex gap-1">
+                {(['ios', 'android'] as const).map((platform) => (
+                  <Btn key={platform} disabled={busy} onClick={() => setCreatePlatform(platform)}
+                    className={createPlatform === platform ? 'ring-1 ring-accent/60' : ''}>
+                    {platform === 'ios' ? 'iOS' : 'Android'}
+                  </Btn>
+                ))}
+              </div>
+            </Field>
+            <Field label="Name">
+              <input className={inputClass} value={createName} placeholder="My device"
+                onChange={(event) => setCreateName(event.target.value)} />
+            </Field>
+            <Field label="Device type" hint="Optional · defaults to iPhone-16 (iOS) or pixel_8 (Android)">
+              <input className={inputClass} value={createType} placeholder="optional"
+                onChange={(event) => setCreateType(event.target.value)} />
+            </Field>
+            <Field label="Runtime" hint="Optional · iOS only, defaults to iOS-18-0">
+              <input className={inputClass} value={createRuntime} placeholder="optional"
+                onChange={(event) => setCreateRuntime(event.target.value)} />
+            </Field>
+            <Btn solid disabled={busy || !createName.trim()} onClick={() => void doCreate()}>Create device</Btn>
+          </div>
         </aside>
       </div>
     </Panel>
