@@ -28,7 +28,7 @@ type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
 type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSourcemap' | 'perfStack' | 'perfApp'
   | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig'
-  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase';
+  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
 interface MetroRunResult { started: boolean; message?: string; pid?: number }
@@ -348,11 +348,23 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
           t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
           t('↵ create · esc cancel', { fg: C.muted, dim: true }),
         ]
-        : [
-          t(prompt === 'installApp' ? 'Install path' : prompt === 'deepLink' ? 'Deep link URL' : 'Bundle / package', { fg: C.muted }),
-          t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
-          t('↵ ok · esc cancel', { fg: C.muted, dim: true }),
-        ];
+        : prompt === 'logcatPid'
+          ? [
+            t('Android app PID', { fg: C.muted }),
+            t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+            t('numeric pid · ↵ attach · esc cancel', { fg: C.muted, dim: true }),
+          ]
+          : prompt === 'logFilter'
+            ? [
+              t('Log regex filter', { fg: C.muted }),
+              t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+              t('regex · ↵ apply · esc cancel', { fg: C.muted, dim: true }),
+            ]
+            : [
+              t(prompt === 'installApp' ? 'Install path' : prompt === 'deepLink' ? 'Deep link URL' : 'Bundle / package', { fg: C.muted }),
+              t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+              t('↵ ok · esc cancel', { fg: C.muted, dim: true }),
+            ];
   // shortcut: an 80x24 rail fits nine rows; Metro controls stay on screen 3 and global keys.
   const deviceActions: ReactNode[] = [
     wiredAction(booted ? 'p Shutdown' : 'b Boot', booted ? 'warn' : 'good', booted ? onShutdown : onBoot),
@@ -434,7 +446,7 @@ function logTone(level: LogEntry['level']): Tone {
   return level === 'error' ? 'bad' : level === 'warn' ? 'warn' : level === 'debug' ? 'muted' : 'accent';
 }
 
-function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow }: {
+function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter }: {
   entries: LogEntry[];
   sources: LogSource[];
   sessions: LogSession[];
@@ -442,6 +454,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   selectedSourceIndex: number;
   compact: boolean;
   networkEntries: NetworkEntry[];
+  logFilter?: string;
   onSelectTab: (sessionId: string | null) => void;
   onCloseTab: (sessionId: string) => void;
   onAttachSource: (source: LogSource) => void;
@@ -449,6 +462,8 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   onNetworkRow: (entry: NetworkEntry) => void;
 }): ReactNode {
   const visible = activeSessionId === null ? entries : sessions.find((session) => session.sessionId === activeSessionId)?.entries ?? [];
+  const logPattern = logFilter ? (() => { try { return new RegExp(logFilter); } catch { return undefined; } })() : undefined;
+  const filtered = logPattern ? visible.filter((entry) => logPattern!.test(entry.message)) : visible;
   const networkActive = activeSessionId === NETWORK_SESSION_ID;
   const chip = (key: string, label: string, active: boolean, tone: Tone, onPress: () => void): ReactNode => createElement(
     'box',
@@ -471,7 +486,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   };
   return panel(
     'Live logs',
-    `${networkActive ? networkEntries.length : visible.length} entries · ${sessions.length} tabs`,
+    `${networkActive ? networkEntries.length : filtered.length} entries · ${sessions.length} tabs`,
     createElement(
       'box',
       { flexDirection: 'column', flexGrow: 1, flexBasis: 0, minHeight: 0, overflow: 'hidden' },
@@ -538,9 +553,9 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
                 t(entry.durationMs === undefined ? '' : `${Math.round(entry.durationMs)}ms`, { fg: C.muted, shrink: true }),
               );
             })
-          : visible.length === 0
-            ? t('No entries in this stream yet. Attach a source or start Metro.', { fg: C.muted, dim: true })
-            : visible.map((entry) => createElement(
+          : filtered.length === 0
+            ? t('No entries match this stream/filter. Attach a source, start Metro, or clear the filter.', { fg: C.muted, dim: true })
+            : filtered.map((entry) => createElement(
               'box',
               { key: entry.id, flexDirection: 'row', gap: 1, height: 1, flexShrink: 0 },
               t(clock(entry.timestamp), { fg: C.muted, dim: true }),
@@ -1255,6 +1270,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [sessions, setSessions] = useState<LogSession[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [selectedSourceIndex, setSelectedSourceIndex] = useState(0);
+  const [logFilter, setLogFilter] = useState('');
   const [scriptScrollTop, setScriptScrollTop] = useState(0);
   const [broadcastSummary, setBroadcastSummary] = useState<BroadcastSummary | null>(null);
   const [darkEnabled, setDarkEnabled] = useState(false);
@@ -1703,7 +1719,7 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const loadSession = (sessionId: string): void => {
     if (sessionId === NETWORK_SESSION_ID) { loadNetwork(); return; }
-    void client.call<{ entries: LogEntry[] }>('logs.list', { sessionId, limit: MAX_LOGS })
+    void client.call<{ entries: LogEntry[] }>('logs.list', { sessionId, regex: logFilter || undefined, limit: MAX_LOGS })
       .then((result) => {
         if (mounted.current) setSessions((current) => current.map((session) =>
           session.sessionId === sessionId ? { ...session, entries: result.entries } : session));
@@ -1719,7 +1735,11 @@ function Dashboard({ client }: { client: RpcClient }) {
       setNotice({ text: source.reason ?? `${source.label} is unavailable`, tone: 'warn' });
       return;
     }
-    void client.call<AttachResult>('logs.attach', { source: source.id })
+    if (source.id === 'android') {
+      startPrompt('logcatPid');
+      return;
+    }
+    void client.call<AttachResult>('logs.attach', { source: source.id, pid: undefined })
       .then((result) => {
         if (!mounted.current) return;
         setNotice({ text: result.message || `${source.label}: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
@@ -2028,7 +2048,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const startPrompt = (kind: PromptKind): void => {
-    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate');
+    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate') || kind === 'logFilter';
     const tweakPrompt = kind.startsWith('tweak');
     if (tweakPrompt && !tweakSelected) { setNotice({ text: 'Select a tweak target first', tone: 'warn' }); return; }
     if (!deviceFree && !tweakPrompt && !selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
@@ -2078,9 +2098,41 @@ function Dashboard({ client }: { client: RpcClient }) {
       setPrompt(null);
       return;
     }
+    if (prompt === 'logFilter') {
+      setLogFilter(value);
+      setPrompt(null);
+      if (activeSessionId) loadSession(activeSessionId);
+      else void client.call<{ entries: LogEntry[] }>('logs.list', { regex: value || undefined, limit: MAX_LOGS })
+        .then((result) => { if (mounted.current) setEntries(result.entries); })
+        .catch((reason: unknown) => { if (mounted.current) setNotice({ text: `logs.list: ${reasonText(reason)}`, tone: 'bad' }); });
+      return;
+    }
     if (prompt === 'perfApp') {
       setPrompt(null);
       startFps(value);
+      return;
+    }
+    if (prompt === 'logcatPid') {
+      setPrompt(null);
+      const pid = /^\d+$/.test(value) ? value : undefined;
+      if (!pid) setNotice({ text: 'Enter a numeric app PID', tone: 'warn' });
+      else void client.call<AttachResult>('logs.attach', { source: 'android', pid })
+        .then((result) => {
+          if (!mounted.current) return;
+          setNotice({ text: result.message || `Android: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
+          if (!result.started || !result.sessionId) return;
+          setSessions((current) => [...current, {
+            sessionId: result.sessionId,
+            source: 'android',
+            label: 'Android app',
+            entries: [],
+          }]);
+          setActiveSessionId(result.sessionId);
+          loadSession(result.sessionId);
+        })
+        .catch((reason: unknown) => {
+          if (mounted.current) setNotice({ text: `logs.attach: ${reasonText(reason)}`, tone: 'bad' });
+        });
       return;
     }
     if (prompt === 'e2eConfig') {
@@ -2229,6 +2281,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (sources[index]) attachSource(sources[index]!);
       return;
     }
+    if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); return; }
     if (/^[1-9]$/.test(name)) {
       key.preventDefault();
       setActive(SCREENS[Number(name) - 1]!.id);
@@ -2417,6 +2470,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onAttachSource: attachSource,
         onSelectSource: setSelectedSourceIndex,
         onNetworkRow: showNetworkBody,
+        logFilter,
       });
       break;
     case 'metro':

@@ -64,14 +64,20 @@ export default definePlugin({
         level: z.enum(['debug', 'info', 'warn', 'error']).optional(),
         limit: z.number().int().positive().default(100),
         sessionId: z.string().optional(),
+        regex: z.string().optional(),
       }),
-      handler: async ({ level, limit, sessionId }) => {
+      handler: async ({ level, limit, sessionId, regex }) => {
         const session = sessionId ? sessions.get(sessionId) : undefined;
         const source = session ? session.processId ?? session.viewSource ?? session.source : undefined;
+        let pattern: RegExp | undefined;
+        if (regex) {
+          try { pattern = new RegExp(regex); } catch { /* invalid regex -> no message filter */ }
+        }
         return {
           entries: entries
             .filter((entry) => !level || entry.level === level)
             .filter((entry) => !source || entry.source === source)
+            .filter((entry) => !pattern || pattern.test(entry.message))
             .slice(-limit),
         };
       },
@@ -117,8 +123,11 @@ export default definePlugin({
     });
 
     ctx.registerRpc('logs.attach', {
-      inputSchema: z.object({ source: z.enum(LOG_SOURCE) }),
-      handler: async ({ source }) => {
+      inputSchema: z.object({
+        source: z.enum(LOG_SOURCE),
+        pid: z.string().optional(),
+      }),
+      handler: async ({ source, pid }) => {
         if (source === 'network') {
           return { sessionId: '', started: false, message: 'Network inspection arrives with the Phase 3 plugin' };
         }
@@ -132,7 +141,7 @@ export default definePlugin({
             ? 'adb'
             : 'xcrun';
           const args = source === 'android'
-            ? ['logcat']
+            ? pid ? ['logcat', `--pid=${pid}`] : ['logcat']
             : ['simctl', 'spawn', 'booted', 'log', 'stream', '--level=debug'];
           try {
             const handle = await ctx.processes.spawn(processId, command, args);

@@ -61,6 +61,21 @@ describe('plugin-logs', () => {
     expect((empty as { entries: LogEntry[] }).entries).toEqual([]);
   });
 
+  it('filters entries by regex', async () => {
+    const { ctx, listeners, rpcs } = setup();
+    await plugin.setup(ctx);
+    listeners.get('process:stdout')!({ id: 'metro', chunk: 'ERROR: boom\nINFO: ok\nWARN: boom\n' });
+
+    const matches = await rpcs.get('logs.list')!.handler({ regex: 'boom', limit: 10 });
+    expect((matches as { entries: LogEntry[] }).entries.map((entry) => entry.message)).toEqual(['ERROR: boom', 'WARN: boom']);
+
+    const invalid = await rpcs.get('logs.list')!.handler({ regex: '[invalid', limit: 10 });
+    // Invalid regex is silently ignored (no message filter), so all entries pass through.
+    expect((invalid as { entries: LogEntry[] }).entries.map((entry) => entry.message)).toEqual([
+      'ERROR: boom', 'INFO: ok', 'WARN: boom',
+    ]);
+  });
+
   it('attaches per-source sessions and filters their entries', async () => {
     const { ctx, listeners, rpcs } = setup();
     await plugin.setup(ctx);
@@ -88,6 +103,26 @@ describe('plugin-logs', () => {
 
     expect(await rpcs.get('logs.detach')!.handler({ sessionId: attached.sessionId })).toEqual({ detached: true });
     expect(await rpcs.get('logs.detach')!.handler({ sessionId: attached.sessionId })).toEqual({ detached: false });
+  });
+
+  it('attaches Android logs with an optional PID filter', async () => {
+    const { ctx, listeners, rpcs } = setup();
+    await plugin.setup(ctx);
+
+    const attached = await rpcs.get('logs.attach')!.handler({ source: 'android', pid: '1234' }) as {
+      sessionId: string; started: boolean;
+    };
+    expect(attached.started).toBe(true);
+
+    listeners.get('process:stdout')!({ id: `logcat:${attached.sessionId}`, chunk: 'native line\n' });
+    listeners.get('process:stdout')!({ id: 'metro', chunk: 'js line\n' });
+
+    const sessionEntries = await rpcs.get('logs.list')!.handler({
+      level: undefined, limit: 100, sessionId: attached.sessionId,
+    }) as { entries: LogEntry[] };
+    expect(sessionEntries.entries.map((entry) => entry.message)).toEqual(['native line']);
+
+    expect(await rpcs.get('logs.detach')!.handler({ sessionId: attached.sessionId })).toEqual({ detached: true });
   });
 
   it('refuses to attach a network session', async () => {
