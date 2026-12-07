@@ -30,6 +30,10 @@ export default function DevicesSection(): ReactNode {
   const selected = ordered.find((device) => device.id === selectedId) ?? ordered[0];
   const booted = visible.filter((device) => device.state === 'booted').length;
   const validPort = /^\d+$/.test(port) && Number(port) > 0;
+  // The dashboard is local; the daemon still enforces the platform check itself.
+  const isMac = typeof navigator !== 'undefined' && /Macintosh|Mac OS X/i.test(navigator.userAgent);
+  const iosIssue = !isMac ? 'iOS builds require macOS' : selected?.platform !== 'ios' ? 'Select an iOS device to build for iOS' : null;
+  const androidIssue = selected?.platform !== 'android' ? 'Select an Android device to build for Android' : null;
 
   useEffect(() => { refreshDevices(); }, [refreshDevices]);
   // Never let an armed erase follow a changed selection.
@@ -155,7 +159,18 @@ export default function DevicesSection(): ReactNode {
                 </Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload JS</Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
+                <Btn solid tone="accent" disabled={busy || iosIssue !== null} title={iosIssue ?? 'Build and launch on the selected iOS device'}
+                  onClick={() => void invoke('metro.runIos', { device: selected.id }, 'Build & run iOS')}>
+                  Build &amp; run iOS
+                </Btn>
+                <Btn solid tone="accent" disabled={busy || androidIssue !== null} title={androidIssue ?? 'Build and launch on the selected Android device'}
+                  onClick={() => void invoke('metro.runAndroid', { device: selected.id }, 'Build & run Android')}>
+                  Build &amp; run Android
+                </Btn>
               </div>
+              {(iosIssue || androidIssue) && (
+                <p className="mt-2 text-[11px] text-warn" role="note">{iosIssue ?? androidIssue}</p>
+              )}
 
               {eraseArmed && (
                 <div className="mt-3 rounded border border-bad/50 bg-bad/5 p-3">

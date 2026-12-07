@@ -37,6 +37,50 @@ export default definePlugin({
       },
     });
 
+    ctx.registerRpc('metro.restart', {
+      inputSchema: z.object({ resetCache: z.boolean().default(true), cwd: z.string().optional() }),
+      handler: async ({ resetCache, cwd }) => {
+        await ctx.processes.stop(PROCESS_ID);
+        emit('metro:stopped', { id: PROCESS_ID });
+        const args = ['react-native', 'start', ...(resetCache ? ['--reset-cache'] : [])];
+        try {
+          const handle = await ctx.processes.spawn(PROCESS_ID, 'npx', args, { cwd });
+          emit('metro:ready', { pid: handle.pid });
+          return { started: true, pid: handle.pid };
+        } catch (error) {
+          ctx.logger.debug(`Metro restart skipped: ${String(error)}`);
+          emit('metro:error', { message: String(error) });
+          return { started: false, pid: undefined };
+        }
+      },
+    });
+
+    for (const [platform, command] of [['ios', 'run-ios'], ['android', 'run-android']] as const) {
+      ctx.registerRpc(`metro.run${platform === 'ios' ? 'Ios' : 'Android'}`, {
+        inputSchema: z.object({
+          device: z.string().optional(),
+          cwd: z.string().optional(),
+          variant: z.string().optional(),
+        }),
+        handler: async ({ device, cwd, variant }) => {
+          if (platform === 'ios' && process.platform !== 'darwin') {
+            return { started: false, message: 'run-ios requires macOS' };
+          }
+          const args = ['react-native', command];
+          if (device) args.push('--device', device);
+          if (variant) args.push('--variant', variant);
+          try {
+            const handle = await ctx.processes.spawn(`build:${platform}:${Date.now()}`, 'npx', args, { cwd });
+            emit(`metro:build-started`, { platform, device, pid: handle.pid });
+            return { started: true, platform, device, pid: handle.pid, message: `${command} started` };
+          } catch (error) {
+            emit('metro:error', { message: String(error) });
+            return { started: false, platform, device, message: String(error) };
+          }
+        },
+      });
+    }
+
     for (const [method, key, label] of [
       ['metro.reload', 'r', 'Reload'],
       ['metro.devMenu', 'd', 'Dev menu'],

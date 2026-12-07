@@ -4,8 +4,8 @@
  * screens keeps the device list, selection, log buffer, Metro status and health.
  *
  * Screens: 1-9 or [/] or ←/→ or click · devices: ↑/↓ or click · b boot · p shutdown ·
- * f install app · a run app · c cold boot · e erase (typed confirmation) · v reverse ·
- * n create device · r reload · d dev menu · s start · x stop · c clear logs elsewhere ·
+ * f install app · a run app · I/A build+run on device · c cold boot · e erase (typed confirmation) · v reverse ·
+ * n create device · r reload · d dev menu · s start · t restart · x stop · c clear logs elsewhere ·
  * i environment · broadcast: r/d/t · tweaks: ↑↓ target, letter actions ·
  * e2e: m/t framework, ↑↓ flow, Enter run, x cancel · q/Ctrl+C quit.
  */
@@ -31,6 +31,7 @@ type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSo
   | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
+interface MetroRunResult { started: boolean; message?: string; pid?: number }
 interface BroadcastItem { id: string; platform: string; ok: boolean; message: string }
 interface BroadcastResult { results: BroadcastItem[]; sent: number }
 interface BroadcastSummary { label: string; sent: number; results: BroadcastItem[] }
@@ -293,7 +294,7 @@ function wiredAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onColdBoot, onErase, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
+function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onRunBuildIos, onRunBuildAndroid, onColdBoot, onErase, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
   device: DeviceInfo | undefined;
   width: number;
   compact: boolean;
@@ -304,6 +305,8 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
   onShutdown: () => void;
   onInstall: () => void;
   onRunApp: () => void;
+  onRunBuildIos: () => void;
+  onRunBuildAndroid: () => void;
   onColdBoot: () => void;
   onErase: () => void;
   onReverse: () => void;
@@ -350,11 +353,15 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
           t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
           t('↵ ok · esc cancel', { fg: C.muted, dim: true }),
         ];
-  // shortcut: an 80x24 rail fits seven rows; Metro controls stay on screen 3 and global keys.
+  // shortcut: an 80x24 rail fits nine rows; Metro controls stay on screen 3 and global keys.
   const deviceActions: ReactNode[] = [
     wiredAction(booted ? 'p Shutdown' : 'b Boot', booted ? 'warn' : 'good', booted ? onShutdown : onBoot),
     wiredAction('f Install app', 'accent', onInstall),
     wiredAction('a Run app', 'accent', onRunApp),
+    process.platform === 'darwin'
+      ? wiredAction('I Build+run iOS', 'accent', onRunBuildIos)
+      : t('iOS needs macOS', { fg: C.muted, dim: true, truncate: true }),
+    wiredAction(compact ? 'A Build+run And' : 'A Build+run Android', 'accent', onRunBuildAndroid),
     wiredAction('c Cold boot', 'warn', onColdBoot),
     wiredAction('e Erase', 'bad', onErase),
     wiredAction('v Reverse', 'accent', onReverse),
@@ -373,7 +380,7 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
       flexShrink: 0,
       backgroundColor: C.surface,
       paddingX: 1,
-      paddingY: 1,
+      paddingY: compact ? 0 : 1,
       flexDirection: 'column',
       overflow: 'hidden',
     },
@@ -554,7 +561,7 @@ function metroAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onReload, onMenu }: {
+function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onRestart, onReload, onMenu }: {
   metro: { status: MetroStatus; pid?: number };
   scripts: ProjectInfo['scripts'];
   selectedScript: string | null;
@@ -566,6 +573,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
   onRunScript: (name: string) => void;
   onStart: () => void;
   onStop: () => void;
+  onRestart: () => void;
   onReload: () => void;
   onMenu: () => void;
 }): ReactNode {
@@ -589,6 +597,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
         { flexDirection: 'row', gap: 1, flexShrink: 0 },
         metroAction('Start', 'good', onStart),
         metroAction('Stop', 'bad', onStop),
+        metroAction('Restart', 'warn', onRestart),
         metroAction('Reload', 'accent', onReload),
         metroAction('Dev menu', 'warn', onMenu),
       ),
@@ -1844,6 +1853,26 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
+  /** Build/restart RPCs return {started, message}; report their own message, never assume success. */
+  const invokeBuild = (method: 'metro.runIos' | 'metro.runAndroid' | 'metro.restart', params: unknown, fallback: string, onDone?: () => void): void => {
+    void client.call<MetroRunResult>(method, params)
+      .then((result) => {
+        if (!mounted.current) return;
+        setNotice({ text: result.message || fallback, tone: result.started ? 'good' : 'bad' });
+        if (result.started) onDone?.();
+      })
+      .catch((reason: unknown) => {
+        if (mounted.current) setNotice({ text: `${method}: ${reasonText(reason)}`, tone: 'bad' });
+      });
+  };
+
+  const runBuild = (platform: Platform): void => {
+    if (!selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
+    if (platform === 'ios' && process.platform !== 'darwin') { setNotice({ text: 'iOS build requires macOS', tone: 'warn' }); return; }
+    invokeBuild(platform === 'ios' ? 'metro.runIos' : 'metro.runAndroid', { device: selectedDevice.id, cwd: process.cwd() },
+      `${platform === 'ios' ? 'run-ios' : 'run-android'} started`);
+  };
+
   useEffect(() => {
     let live = true;
     mounted.current = true;
@@ -2178,6 +2207,12 @@ function Dashboard({ client }: { client: RpcClient }) {
       }
       return;
     }
+    // Uppercase shortcuts keep lowercase i/a on their existing environment/run-app paths.
+    if (active === 'devices' && (key.raw === 'I' || key.raw === 'A')) {
+      key.preventDefault();
+      runBuild(key.raw === 'I' ? 'ios' : 'android');
+      return;
+    }
     if (name === 'q') { renderer.destroy(); return; }
     if (name === 'tab' || name === '[' || name === ']') {
       if (active === 'logs') { key.preventDefault(); cycleTabs(name === '[' ? -1 : 1); return; }
@@ -2353,6 +2388,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 'r': invoke('metro.reload', {}, `JS reload → ${target}`); break;
       case 'd': invoke('metro.devMenu', {}, `Dev menu → ${target}`); break;
       case 's': invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })); break;
+      case 't': invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })); break;
       case 'x': invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })); break;
       case 'c': clearLogs(); break;
       default: break;
@@ -2396,6 +2432,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onRunScript: runScript,
         onStart: () => invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })),
         onStop: () => invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })),
+        onRestart: () => invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })),
         onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
         onMenu: () => invoke('metro.devMenu', {}, `Dev menu → ${target}`),
       });
@@ -2517,6 +2554,8 @@ function Dashboard({ client }: { client: RpcClient }) {
           onShutdown: () => { if (selectedDevice) invokeDevice('devices.shutdown', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onInstall: () => startPrompt('installApp'),
           onRunApp: () => startPrompt('runApp'),
+          onRunBuildIos: () => runBuild('ios'),
+          onRunBuildAndroid: () => runBuild('android'),
           onColdBoot: () => { if (selectedDevice) invokeDevice('devices.coldBoot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onErase: () => startPrompt('deviceErase'),
           onReverse: () => { if (selectedDevice) invokeDevice('devices.reverse', { id: selectedDevice.id, platform: selectedDevice.platform }); },
@@ -2601,7 +2640,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         truncate: true,
       }),
       t(active === 'devices'
-        ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app'
+        ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app · I/A build'
         : active === 'tweaks'
           ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · z reset'
           : active === 'e2e'

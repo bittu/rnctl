@@ -51,6 +51,9 @@ export default function MetroSection(): ReactNode {
               setMetro({ status: 'running', pid: typeof outcome.pid === 'number' ? outcome.pid : undefined });
             })}>Start</Btn>
             <Btn solid tone="bad" disabled={busy} onClick={() => void invoke('metro.stop', {}, 'Metro stop', () => setMetro({ status: 'stopped' }))}>Stop</Btn>
+            <Btn disabled={busy} onClick={() => void invoke('metro.restart', { resetCache: true }, 'Metro restart', (outcome) => {
+              setMetro({ status: 'running', pid: typeof outcome.pid === 'number' ? outcome.pid : undefined });
+            })}>Restart</Btn>
             <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload</Btn>
             <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
           </div>

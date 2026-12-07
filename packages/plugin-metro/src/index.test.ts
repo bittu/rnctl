@@ -11,7 +11,7 @@ function setup() {
   const ctx = {
     bus: { on: vi.fn(), off: vi.fn(), emit, onAny: vi.fn() },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    processes: { spawn, exec: vi.fn(), stop, write },
+    processes: { spawn, exec: vi.fn(), stop, write, isRunning: vi.fn() },
     registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
     registerCommand: vi.fn(),
   } as unknown as PluginContext;
@@ -36,6 +36,43 @@ describe('plugin-metro', () => {
     expect(await rpcs.get('metro.stop')!.handler({})).toEqual({ stopped: true });
     expect(stop).toHaveBeenCalledWith('metro');
     expect(emit).toHaveBeenCalledWith('metro:stopped', { id: 'metro' });
+  });
+
+  it('restarts Metro with cache reset', async () => {
+    const { ctx, rpcs, spawn, stop } = setup();
+    await plugin.setup(ctx);
+    expect(await rpcs.get('metro.restart')!.handler({ resetCache: true, cwd: '/app' }))
+      .toMatchObject({ started: true });
+    expect(stop).toHaveBeenCalledWith('metro');
+    expect(spawn).toHaveBeenCalledWith('metro', 'npx', ['react-native', 'start', '--reset-cache'], { cwd: '/app' });
+  });
+
+  it('builds and launches on a targeted Android device', async () => {
+    const { ctx, rpcs, spawn } = setup();
+    await plugin.setup(ctx);
+    const result = await rpcs.get('metro.runAndroid')!.handler({
+      device: 'emulator-5554', cwd: '/app', variant: 'debug',
+    }) as { started: boolean };
+    expect(result.started).toBe(true);
+    expect(spawn).toHaveBeenCalledWith(
+      expect.stringContaining('build:android:'),
+      'npx',
+      ['react-native', 'run-android', '--device', 'emulator-5554', '--variant', 'debug'],
+      { cwd: '/app' },
+    );
+  });
+
+  it('rejects run-ios outside macOS', async () => {
+    const { ctx, rpcs } = setup();
+    await plugin.setup(ctx);
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('linux');
+    try {
+      expect(await rpcs.get('metro.runIos')!.handler({ device: 'IOS-1' })).toMatchObject({
+        started: false, message: expect.stringContaining('macOS'),
+      });
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it('sends reload and dev-menu keys to Metro stdin', async () => {
