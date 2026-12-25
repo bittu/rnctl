@@ -12,7 +12,7 @@ export interface DoctorCheck {
 
 export default definePlugin({
   name: '@rnctl/plugin-doctor',
-  version: '0.2.0',
+  version: '0.3.0',
   description: 'Environment diagnostics and cache cleanup',
   async setup(ctx) {
     // shortcut: the nuke command lists targets by default and requires --dry-run or --yes to act.

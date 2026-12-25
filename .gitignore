@@ -158,3 +158,6 @@ vite.config.ts.timestamp-*
 
 # rnctl runtime artifacts
 .rnctl-e2e-*/
+
+# macOS noise
+.DS_Store
