@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { LogEntry, LogLevel, LogSource, NetworkEntry, NetworkStatus } from '../rpc';
 import { useDashboard } from '../App';
-import { Btn, Empty, Panel, TONE_CLASS, clock, cut, reasonText, redactEntry, redactHeaders } from '../ui';
+import { Btn, Empty, Panel, TONE_CLASS, clock, cut, reasonText, redactEntry, redactHeaders, toCurl } from '../ui';
 
 interface Tab { key: string; label: string; sourceId?: string; sessionId?: string }
 
@@ -203,7 +203,16 @@ export default function LogsSection(): ReactNode {
                     {detail.status ?? 'pending'} {detail.statusText ?? ''} {detail.errorText ?? ''}
                   </p>
                 </div>
-                <Btn onClick={() => setSelectedRequest(null)}>Close</Btn>
+                <div className="flex shrink-0 gap-2">
+                  <Btn onClick={() => {
+                    const command = toCurl(detail);
+                    if (!navigator.clipboard?.writeText) { notify(command, 'muted'); return; }
+                    void navigator.clipboard.writeText(command)
+                      .then(() => notify('Copied cURL command', 'good'))
+                      .catch(() => notify(command, 'muted'));
+                  }}>Copy as cURL</Btn>
+                  <Btn onClick={() => setSelectedRequest(null)}>Close</Btn>
+                </div>
               </div>
               <div className="grid gap-4 md:grid-cols-2">
                 {([['Request headers', detail.requestHeaders], ['Response headers', detail.responseHeaders]] as const).map(([label, headers]) => (

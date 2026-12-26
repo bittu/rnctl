@@ -148,3 +148,14 @@ export function redactEntry(entry: NetworkEntry): NetworkEntry {
     responseHeaders: Object.fromEntries(redactHeaders(entry.responseHeaders)),
   };
 }
+
+/** shortcut: request postData is not captured by this CDP Network domain; non-GET commands omit --data. */
+export function toCurl(entry: NetworkEntry): string {
+  const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
+  const parts = [entry.method === 'GET' ? 'curl' : `curl -X ${entry.method}`, quote(entry.url)];
+  for (const [key, value] of redactHeaders(entry.requestHeaders)) {
+    if (value === '[redacted]') continue;
+    parts.push('-H', quote(`${key}: ${value}`));
+  }
+  return parts.join(' ');
+}
