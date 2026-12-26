@@ -1,3 +1,6 @@
+import { readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { definePlugin, z, type DeviceInfo } from '@rnctl/sdk';
 
 interface SimctlDevice {
@@ -228,6 +231,36 @@ export default definePlugin({
         const resolved = await platformFor(id, platform);
         if (resolved !== 'android') return { ok: false, message: 'adb reverse is Android-only' };
         return run('adb', ['-s', id, 'reverse', `tcp:${port}`, `tcp:${port}`]);
+      },
+    });
+
+    ctx.registerRpc('devices.screenshot', {
+      inputSchema: deviceInput,
+      handler: async ({ id, platform }) => {
+        const resolved = await platformFor(id, platform);
+        if (!resolved) return { ok: false, message: `Unknown device: ${id}` };
+        const file = join(tmpdir(), `rnctl-shot-${Date.now()}-${process.pid}.png`);
+        try {
+          if (resolved === 'ios') {
+            const ios = iosOnly();
+            if (ios) return ios;
+            const shot = await run('xcrun', ['simctl', 'io', id, 'screenshot', '--type=png', file]);
+            if (!shot.ok) return shot;
+          } else {
+            const remote = `/sdcard/rnctl-shot-${process.pid}.png`;
+            const capture = await run('adb', ['-s', id, 'shell', 'screencap', '-p', remote]);
+            if (!capture.ok) return capture;
+            const pull = await run('adb', ['-s', id, 'pull', remote, file]);
+            await run('adb', ['-s', id, 'shell', 'rm', '-f', remote]);
+            if (!pull.ok) return pull;
+          }
+          const base64 = readFileSync(file).toString('base64');
+          return { ok: true, mimeType: 'image/png', base64, message: `Screenshot captured from ${id}` };
+        } catch (error) {
+          return { ok: false, message: String(error) };
+        } finally {
+          rmSync(file, { force: true });
+        }
       },
     });
 

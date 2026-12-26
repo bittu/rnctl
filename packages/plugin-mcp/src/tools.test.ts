@@ -43,6 +43,19 @@ describe('MCP tool bridge', () => {
     expect(output.entries[0].responseHeaders).toEqual({ 'Content-Type': 'application/json' });
   });
 
+  it('returns image content for the screenshot tool', async () => {
+    const call = vi.fn(async () => ({ ok: true, mimeType: 'image/png', base64: 'aGVsbG8=', message: 'captured' }));
+    const run = createToolRunner({ call });
+    const result = await run('rnctl_device_screenshot', { id: 'emulator-5554', platform: 'android' });
+    expect(result.isError).toBe(false);
+    expect(result.image).toEqual({ data: 'aGVsbG8=', mimeType: 'image/png' });
+    expect(call).toHaveBeenCalledWith('devices.screenshot', { id: 'emulator-5554', platform: 'android' });
+
+    const failed = createToolRunner({ call: vi.fn(async () => ({ ok: false, message: 'Device is not booted' })) });
+    expect(await failed('rnctl_device_screenshot', { id: 'missing' }))
+      .toEqual({ text: 'Device is not booted', isError: true });
+  });
+
   it('calls through a connected daemon client', async () => {
     const call = vi.fn(async () => ({ devices: [] }));
     const run = createToolRunner({ call });

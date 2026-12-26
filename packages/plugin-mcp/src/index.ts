@@ -22,7 +22,12 @@ function buildServer(source: RpcSource): McpServer {
     }, async (args: unknown) => {
       const result = await run(tool.name, args);
       return {
-        content: [{ type: 'text' as const, text: result.text }],
+        content: [
+          { type: 'text' as const, text: result.text },
+          ...(result.image
+            ? [{ type: 'image' as const, data: result.image.data, mimeType: result.image.mimeType }]
+            : []),
+        ],
         isError: result.isError,
       };
     });

@@ -24,6 +24,13 @@ export const TOOLS: ToolDefinition[] = [
     readOnly: true,
   },
   {
+    name: 'rnctl_device_screenshot',
+    description: 'Capture a live PNG screenshot of a booted iOS simulator or Android emulator',
+    inputSchema: z.object({ id: z.string(), platform: z.enum(['ios', 'android']).optional() }),
+    rpc: 'devices.screenshot',
+    readOnly: true,
+  },
+  {
     name: 'rnctl_logs_sources',
     description: 'List available live log sources and why unavailable ones cannot be attached',
     inputSchema: z.object({}),
@@ -181,6 +188,7 @@ export function redactNetworkResult(text: string): string {
 export interface ToolResult {
   text: string;
   isError: boolean;
+  image?: { data: string; mimeType: string };
 }
 
 export interface RpcCaller {
@@ -209,6 +217,15 @@ export function createToolRunner(source: RpcSource) {
       const result = inProcess
         ? await rpc!.handler(parsed.data)
         : await (source as RpcCaller).call(tool.rpc, parsed.data);
+      if (tool.rpc === 'devices.screenshot') {
+        const shot = result as { ok?: boolean; base64?: string; mimeType?: string; message?: string };
+        if (!shot.ok || !shot.base64) return { text: shot.message ?? 'Screenshot unavailable', isError: true };
+        return {
+          text: shot.message ?? 'Screenshot captured',
+          isError: false,
+          image: { data: shot.base64, mimeType: shot.mimeType ?? 'image/png' },
+        };
+      }
       let text = JSON.stringify(result);
       if (tool.rpc === 'network.list') text = redactNetworkResult(text);
       if (text.length > MAX_TEXT) text = `${text.slice(0, MAX_TEXT)}… (truncated)`;

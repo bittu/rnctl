@@ -1,3 +1,4 @@
+import { writeFileSync } from 'node:fs';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin, { parseAdb, parseAvds, parseSimctl } from './index.js';
@@ -34,7 +35,7 @@ describe('device parsers', () => {
 
 function setupActions() {
   const rpcs = new Map<string, RpcMethod>();
-  const exec = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
+  const exec = vi.fn(async (_command: string, _args?: string[]) => ({ stdout: '', stderr: '', exitCode: 0 }));
   const spawn = vi.fn(async (id: string) => ({ id, pid: 99 }));
   const emit = vi.fn(async () => {});
   const ctx = {
@@ -95,6 +96,25 @@ describe('device actions', () => {
       '-s', 'emulator-5554', 'shell', 'monkey', '-p', 'com.example',
       '-c', 'android.intent.category.LAUNCHER', '1',
     ]);
+  });
+
+  it('captures a PNG screenshot from an Android emulator', async () => {
+    const { ctx, rpcs, exec } = setupActions();
+    exec.mockImplementation(async (_command: string, args?: string[]) => {
+      const last = args?.at(-1);
+      if (args?.includes('pull') && last?.endsWith('.png')) writeFileSync(last, Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
+    await plugin.setup(ctx);
+
+    const result = await rpcs.get('devices.screenshot')!.handler({ id: 'emulator-5554', platform: 'android' }) as {
+      ok: boolean; base64: string; mimeType: string;
+    };
+    expect(result.ok).toBe(true);
+    expect(result.mimeType).toBe('image/png');
+    expect(Buffer.from(result.base64, 'base64').equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))).toBe(true);
+    expect(exec).toHaveBeenCalledWith('adb', expect.arrayContaining(['shell', 'screencap', '-p']));
+    expect(exec).toHaveBeenCalledWith('adb', expect.arrayContaining(['pull']));
   });
 
   it('reports failures from the process gateway', async () => {
