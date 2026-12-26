@@ -22,6 +22,8 @@ export const commands = {
   androidAppearance: (id: string, mode: 'dark' | 'light') => ['shell', 'cmd', 'uimode', 'night', mode === 'dark' ? 'yes' : 'no'],
   androidBattery: (id: string, level: number) => ['shell', 'dumpsys', 'battery', 'set', 'level', String(level)],
   androidNetwork: (id: string, profile: string) => ['emu', 'network', 'speed', profile],
+  iosAirplane: (id: string, enabled: boolean) => ['simctl', 'status_bar', id, 'override', '--airplaneMode', enabled ? 'active' : 'inactive'],
+  androidAirplane: (id: string, enabled: boolean) => ['shell', enabled ? 'svc wifi disable && svc data disable' : 'svc wifi enable && svc data enable'],
   iosReset: (id: string, what: string) => {
     if (what === 'location') return ['simctl', 'location', id, 'clear'];
     if (what === 'statusBar') return ['simctl', 'status_bar', id, 'clear'];
@@ -29,6 +31,7 @@ export const commands = {
     return ['simctl', 'status_bar', id, 'clear'];
   },
   androidReset: (id: string, what: string) => {
+    if (what === 'airplane') return commands.androidAirplane(id, false);
     if (what === 'network') return ['emu', 'network', 'speed', 'full'];
     if (what === 'battery') return ['shell', 'dumpsys', 'battery', 'reset'];
     if (what === 'appearance') return ['shell', 'cmd', 'uimode', 'night', 'no'];
@@ -161,6 +164,20 @@ export default definePlugin({
       },
     });
 
+    // shortcut: Android svc commands require shell permission; failures are reported per device.
+    ctx.registerRpc('tweaks.airplane.set', {
+      inputSchema: targetInput.extend({ enabled: z.boolean() }),
+      handler: async ({ id, platform, enabled }) => {
+        const target = await find(id, platform);
+        return apply(target, (device) => ({
+          executable: device.platform === 'ios' ? 'xcrun' : 'adb',
+          args: device.platform === 'ios'
+            ? commands.iosAirplane(device.id, enabled)
+            : ['-s', device.id, ...commands.androidAirplane(device.id, enabled)],
+        }), 'airplane');
+      },
+    });
+
     ctx.registerRpc('tweaks.battery.set', {
       inputSchema: targetInput.extend({ level: z.number().int().min(0).max(100) }),
       handler: async ({ id, platform, level }) => {
@@ -196,11 +213,11 @@ export default definePlugin({
 
     ctx.registerRpc('tweaks.reset', {
       inputSchema: targetInput.extend({
-        what: z.enum(['location', 'appearance', 'statusBar', 'network', 'battery', 'all']),
+        what: z.enum(['location', 'appearance', 'statusBar', 'network', 'battery', 'airplane', 'all']),
       }),
       handler: async ({ id, platform, what }) => {
         const target = await find(id, platform);
-        const kinds = what === 'all' ? ['location', 'statusBar', 'appearance', 'network', 'battery'] : [what];
+        const kinds = what === 'all' ? ['location', 'statusBar', 'appearance', 'network', 'battery', 'airplane'] : [what];
         const results: TweakResult[] = [];
         for (const kind of kinds) {
           const current = await find(id, platform);

@@ -3,8 +3,8 @@ import type { Platform, TweakAppliedEvent, TweakDevice, TweakResetEvent, TweakRe
 import { useDashboard } from '../App';
 import { Btn, Empty, Field, KV, Panel, Pill, TONE_CLASS, clock, cut, inputClass, reasonText, type Tone } from '../ui';
 
-type TweakAction = 'location' | 'appearance' | 'statusBar' | 'network' | 'battery' | 'push' | 'all';
-const RESET_KINDS: TweakAction[] = ['location', 'appearance', 'statusBar', 'network', 'battery', 'all'];
+type TweakAction = 'location' | 'appearance' | 'statusBar' | 'network' | 'battery' | 'push' | 'airplane' | 'all';
+const RESET_KINDS: TweakAction[] = ['location', 'appearance', 'statusBar', 'network', 'battery', 'airplane', 'all'];
 const NETWORK_PROFILES = ['gsm', 'edge', 'umts', 'hsdpa', 'lte', 'full'] as const;
 
 /** Mirrors the availability rules enforced by the daemon; the daemon still decides the final result. */
@@ -15,6 +15,7 @@ const GATE: Record<TweakAction, (device: TweakDevice) => string | null> = {
   network: (device) => device.platform !== 'android' || !device.isEmulator ? 'Network throttle is Android emulator-only' : null,
   battery: (device) => device.platform !== 'android' ? 'Battery override is Android-only' : null,
   push: (device) => device.platform !== 'ios' ? 'Mock push is iOS-only' : null,
+  airplane: (device) => device.platform === 'android' && !device.isEmulator ? 'Airplane mode is emulator-only on Android' : null,
   all: () => null,
 };
 
@@ -244,6 +245,21 @@ export default function TweaksSection(): ReactNode {
                     <Btn disabled={busy || gate('push') !== null || !bundleId.trim()} onClick={sendPush}>Send push</Btn>
                     {gate('push') && <p className="text-[11px] text-warn">{gate('push')}</p>}
                   </div>
+                </section>
+
+                <section>
+                  <h4 className="mb-1.5 font-mono text-[11px] uppercase tracking-wider text-muted">Airplane mode</h4>
+                  <div className="flex gap-2">
+                    <Btn disabled={busy || gate('airplane') !== null}
+                      onClick={() => void invoke('tweaks.airplane.set', { id: selected.id, platform: selected.platform, enabled: true }, 'Airplane on')}>
+                      On
+                    </Btn>
+                    <Btn disabled={busy || gate('airplane') !== null}
+                      onClick={() => void invoke('tweaks.airplane.set', { id: selected.id, platform: selected.platform, enabled: false }, 'Airplane off')}>
+                      Off
+                    </Btn>
+                  </div>
+                  {gate('airplane') && <p className="mt-1 text-[11px] text-warn">{gate('airplane')}</p>}
                 </section>
 
                 <section>

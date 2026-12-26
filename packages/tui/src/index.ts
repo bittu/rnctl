@@ -93,7 +93,7 @@ interface NetworkEntry {
 interface TweakDevice { id: string; platform: Platform; state?: string; booted?: boolean; isEmulator?: boolean }
 interface TweakResult { id: string; platform: Platform; ok: boolean; message: string; status: 'applied' | 'unavailable' | 'error' }
 interface TweakHistoryItem { label: string; result: TweakResult }
-type TweakAction = 'location' | 'dark' | 'light' | 'statusBar' | 'network' | 'battery' | 'push' | 'reset';
+type TweakAction = 'location' | 'dark' | 'light' | 'statusBar' | 'network' | 'battery' | 'push' | 'airplaneOn' | 'airplaneOff' | 'reset';
 interface E2eFramework { id: 'maestro' | 'detox'; available: boolean; version?: string; reason?: string; installHint?: string }
 interface E2eFlow { id: string; path: string; name: string; framework: 'maestro' | 'detox' }
 interface E2eRun {
@@ -121,6 +121,8 @@ const TWEAK_ACTIONS: ReadonlyArray<{ id: TweakAction; label: string; key: string
   { id: 'network', label: 'Network profile', key: 'n' },
   { id: 'battery', label: 'Battery level', key: 'b' },
   { id: 'push', label: 'Mock push', key: 'p' },
+  { id: 'airplaneOn', label: 'Airplane on', key: 'a' },
+  { id: 'airplaneOff', label: 'Airplane off', key: 'o' },
   { id: 'reset', label: 'Reset all', key: 'z' },
 ];
 const NETWORK_PROFILES = ['gsm', 'edge', 'umts', 'hsdpa', 'lte', 'full'] as const;
@@ -135,6 +137,7 @@ function tweakUnavailable(action: TweakAction, device: TweakDevice | undefined):
   if (action === 'network') return !android || physical ? 'Network throttle is emulator-only' : null;
   if (action === 'battery') return !android ? 'Battery override is Android-only' : null;
   if (action === 'push') return android ? 'Mock push is iOS-only in this plugin' : null;
+  if ((action === 'airplaneOn' || action === 'airplaneOff') && android && physical) return 'Airplane mode is emulator-only on Android';
   return null;
 }
 
@@ -655,12 +658,13 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
   );
 }
 
-function BroadcastScreen({ summary, darkEnabled, prompt, promptValue, onReload, onDeepLink, onDarkMode }: {
+function BroadcastScreen({ summary, darkEnabled, prompt, promptValue, onReload, onShake, onDeepLink, onDarkMode }: {
   summary: BroadcastSummary | null;
   darkEnabled: boolean;
   prompt: PromptKind | null;
   promptValue: string;
   onReload: () => void;
+  onShake: () => void;
   onDeepLink: () => void;
   onDarkMode: () => void;
 }): ReactNode {
@@ -682,6 +686,7 @@ function BroadcastScreen({ summary, darkEnabled, prompt, promptValue, onReload, 
         'box',
         { flexDirection: 'column', flexShrink: 0 },
         wiredAction('r Reload JS', 'accent', onReload),
+        wiredAction('k Shake devices', 'accent', onShake),
         wiredAction('d Open deep link', 'accent', onDeepLink),
         wiredAction(`t Dark mode ${darkEnabled ? 'off' : 'on'}`, 'warn', onDarkMode),
       ),
@@ -696,7 +701,7 @@ function BroadcastScreen({ summary, darkEnabled, prompt, promptValue, onReload, 
           }),
           failed.slice(0, 6).map((item) => t(`✗ ${cut(item.id, 16)}: ${cut(item.message, 52)}`, { fg: C.bad, truncate: true })),
         ),
-      t('Keys: r reload · d deep link · t dark mode', { fg: C.muted, dim: true }),
+      t('Keys: r reload · k shake · d deep link · t dark mode', { fg: C.muted, dim: true }),
     ),
   );
 }
@@ -1369,6 +1374,8 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 'battery': startPrompt('tweakBattery'); return;
       case 'network': startPrompt('tweakNetwork'); return;
       case 'push': startPrompt('tweakPushBundle'); return;
+      case 'airplaneOn': invokeTweak('tweaks.airplane.set', { ...params, enabled: true }, label, target); return;
+      case 'airplaneOff': invokeTweak('tweaks.airplane.set', { ...params, enabled: false }, label, target); return;
       case 'dark': invokeTweak('tweaks.appearance.set', { ...params, mode: 'dark' }, label, target); return;
       case 'light': invokeTweak('tweaks.appearance.set', { ...params, mode: 'light' }, label, target); return;
       case 'statusBar': invokeTweak('tweaks.statusBar.set', { ...params, preset: 'clean' }, label, target); return;
@@ -1811,7 +1818,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  const runBroadcast = (method: 'broadcast.reload' | 'broadcast.deepLink' | 'broadcast.darkMode', params: unknown, label: string): void => {
+  const runBroadcast = (method: 'broadcast.reload' | 'broadcast.shake' | 'broadcast.deepLink' | 'broadcast.darkMode', params: unknown, label: string): void => {
     void client.call<BroadcastResult>(method, params)
       .then((result) => {
         if (!mounted.current) return;
@@ -2352,6 +2359,7 @@ function Dashboard({ client }: { client: RpcClient }) {
     }
     if (active === 'broadcast') {
       if (name === 'r') { key.preventDefault(); runBroadcast('broadcast.reload', {}, 'Reload JS'); return; }
+      if (name === 'k') { key.preventDefault(); runBroadcast('broadcast.shake', {}, 'Shake devices'); return; }
       if (name === 'd') { key.preventDefault(); startPrompt('deepLink'); return; }
       if (name === 't') {
         key.preventDefault();
@@ -2533,6 +2541,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         prompt,
         promptValue,
         onReload: () => runBroadcast('broadcast.reload', {}, 'Reload JS'),
+        onShake: () => runBroadcast('broadcast.shake', {}, 'Shake devices'),
         onDeepLink: () => startPrompt('deepLink'),
         onDarkMode: () => {
           const enabled = !darkEnabled;
@@ -2688,7 +2697,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         justifyContent: 'center',
       },
       t(`${notice.tone === 'bad' ? '✗' : '›'} ${notice.text}`, { fg: C[notice.tone], truncate: true }),
-      t('1-9/←→ screens · ↑↓ · b/p/f/a/c/e/v/n device · r/d/t cast · s/x metro · q quit', {
+      t('1-9/←→ screens · ↑↓ · b/p/f/a/c/e/v/n device · r/k/d/t cast · s/x metro · q quit', {
         fg: C.muted,
         dim: true,
         truncate: true,
@@ -2696,8 +2705,10 @@ function Dashboard({ client }: { client: RpcClient }) {
       t(active === 'devices'
         ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app · I/A build'
         : active === 'tweaks'
-          ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · z reset'
-          : active === 'e2e'
+          ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · a/o air · z reset'
+          : active === 'broadcast'
+            ? 'Broadcast: r reload · k shake · d link · t dark'
+            : active === 'e2e'
             ? 'E2E: m/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
             : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
         fg: C.muted,

@@ -56,6 +56,14 @@ describe('plugin-broadcast', () => {
     }
   });
 
+  it('shakes Android devices via the MENU keyevent', async () => {
+    const { ctx, rpcs, exec } = setup();
+    await plugin.setup(ctx);
+    const result = await rpcs.get('broadcast.shake')!.handler({}) as { sent: number };
+    expect(result.sent).toBe(1);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'input', 'keyevent', '82']);
+  });
+
   it('reloads Metro and Android apps', async () => {
     const { ctx, rpcs, exec, write } = setup();
     await plugin.setup(ctx);

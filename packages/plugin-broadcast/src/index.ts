@@ -102,6 +102,19 @@ export default definePlugin({
       return { results, sent: results.filter((result) => result.ok).length };
     };
 
+    // shortcut: iOS simulator has no simctl shake command; Android uses the MENU keyevent for RN's dev menu.
+    const shake = async () => {
+      const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
+        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'input', 'keyevent', '82'] }
+        : undefined);
+      return { results, sent: results.filter((result) => result.ok).length };
+    };
+
+    ctx.registerRpc('broadcast.shake', {
+      inputSchema: z.object({}),
+      handler: shake,
+    });
+
     ctx.registerRpc('broadcast.deepLink', {
       inputSchema: z.object({ url: z.string().url() }),
       handler: ({ url }) => deepLink(url),
@@ -114,15 +127,16 @@ export default definePlugin({
 
     ctx.registerCommand({
       name: 'broadcast',
-      description: 'Broadcast to all booted devices (reload | deeplink <url> | dark on|off)',
+      description: 'Broadcast to all booted devices (reload | shake | deeplink <url> | dark on|off)',
       action: async (args, pluginCtx) => {
         const [action, ...rest] = args;
         let result: { sent: number; results: ActionResult[] } | undefined;
         if (action === 'reload') result = await reload();
+        else if (action === 'shake') result = await shake();
         else if (action === 'deeplink' && rest[0]) result = await deepLink(rest[0]);
         else if (action === 'dark') result = await darkMode(rest[0] !== 'off');
         else {
-          pluginCtx.logger.warn('Usage: broadcast reload | deeplink <url> | dark on|off');
+          pluginCtx.logger.warn('Usage: broadcast reload | shake | deeplink <url> | dark on|off');
           return;
         }
         for (const item of result.results) {

@@ -47,6 +47,7 @@ export default function BroadcastSection(): ReactNode {
           <h3 className="mb-2 mt-6 font-display text-base font-semibold">Actions</h3>
           <div className="flex flex-wrap gap-2">
             <Btn solid tone="accent" disabled={busy} onClick={() => void send('broadcast.reload', {}, 'Reload')}>Reload all</Btn>
+            <Btn disabled={busy} onClick={() => void send('broadcast.shake', {}, 'Shake')}>Shake devices</Btn>
             <Btn disabled={busy} onClick={toggleDark}>Dark mode: {dark ? 'on' : 'off'}</Btn>
           </div>
 
