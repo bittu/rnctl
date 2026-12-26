@@ -12,9 +12,10 @@ import perf from '@rnctl/plugin-perf';
 import scaffolder from '@rnctl/plugin-scaffolder';
 import simulatorTweaks from '@rnctl/plugin-simulator-tweaks';
 import storage from '@rnctl/plugin-storage';
-import type { Logger } from '@rnctl/sdk';
+import type { LogEntry, Logger } from '@rnctl/sdk';
 import { renderDashboard } from '@rnctl/tui';
 import { Command } from 'commander';
+import { createLogRenderer, parseLevel } from './log-line.js';
 import { startWebServer, type WebServer } from './web-server.js';
 
 function openBrowser(url: string): void {
@@ -84,12 +85,60 @@ async function main(): Promise<void> {
         await daemon.stop();
       }
     });
-  // shortcut: the logs command will stream via logs.list once live tailing lands.
   program
     .command('logs')
     .description('Stream unified native + JS logs')
-    .option('-l, --level <level>', 'minimum log level')
-    .action(async () => {});
+    .option('-l, --level <level>', 'minimum log level (debug|info|warn|error)')
+    .option('-r, --regex <pattern>', 'only show messages matching a regex')
+    .option('--pid <pid>', 'filter Android logcat to an app PID')
+    .option('--no-attach', 'do not auto-attach Android/iOS log streams')
+    .action(async (options: { level?: string; regex?: string; pid?: string; attach?: boolean }) => {
+      const min = parseLevel(options.level);
+      if (min === 'invalid') {
+        console.error(`Invalid level "${options.level}". Use debug, info, warn or error.`);
+        process.exitCode = 1;
+        return;
+      }
+      let pattern: RegExp | undefined;
+      if (options.regex) {
+        try { pattern = new RegExp(options.regex); } catch {
+          console.error(`Invalid regex: ${options.regex}`);
+          process.exitCode = 1;
+          return;
+        }
+      }
+      const render = createLogRenderer({ min, pattern });
+      const print = (entry: LogEntry): void => {
+        const line = render(entry);
+        if (line) console.log(line);
+      };
+      await daemon.start();
+      const client = await RpcClient.connect(daemon.port());
+      // Subscribe before the history backfill so nothing falls in the gap; buffer, then flush after it.
+      const buffer: LogEntry[] = [];
+      let buffering = true;
+      client.on<LogEntry>('log:entry', (entry) => {
+        if (buffering) { buffer.push(entry); return; }
+        print(entry);
+      });
+      if (options.attach !== false) {
+        const sources = await client.call<{ sources: Array<{ id: string; available: boolean; label: string }> }>('logs.sources', {});
+        for (const source of sources.sources) {
+          if ((source.id !== 'android' && source.id !== 'ios') || !source.available) continue;
+          const attached = await client.call<{ started: boolean; message: string }>('logs.attach', {
+            source: source.id,
+            pid: source.id === 'android' ? options.pid : undefined,
+          });
+          console.error(attached.started ? attached.message : `${source.label}: ${attached.message}`);
+        }
+      }
+      const history = await client.call<{ entries: LogEntry[] }>('logs.list', { limit: 100 });
+      for (const entry of history.entries) print(entry);
+      buffering = false;
+      for (const entry of buffer) print(entry);
+      console.error('— streaming (Ctrl+C to stop) —');
+      await new Promise<void>(() => {});
+    });
 
   program.action(async () => {
     await daemon.start();
