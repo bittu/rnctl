@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
-import { extname, join } from 'node:path';
+import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -11,6 +11,14 @@ const CONTENT_TYPES: Record<string, string> = {
   '.json': 'application/json',
   '.svg': 'image/svg+xml',
   '.map': 'application/json',
+};
+
+// E2E screenshots live under the project; only images inside the daemon cwd may be served.
+const IMAGE_TYPES: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
 };
 
 export interface WebServer {
@@ -30,6 +38,20 @@ export async function startWebServer(rpcPort: number): Promise<WebServer> {
         if (pathname === '/api/daemon') {
           response.writeHead(200, { 'content-type': 'application/json' });
           response.end(JSON.stringify({ port: rpcPort }));
+          return;
+        }
+        if (pathname === '/api/artifact') {
+          const requested = new URL(request.url ?? '/', 'http://localhost').searchParams.get('path') ?? '';
+          const resolved = resolve(requested);
+          const contentType = IMAGE_TYPES[extname(resolved).toLowerCase()];
+          if (!resolved.startsWith(process.cwd() + sep) || !contentType) {
+            response.writeHead(403);
+            response.end('Forbidden');
+            return;
+          }
+          const body = await readFile(resolved);
+          response.writeHead(200, { 'content-type': contentType });
+          response.end(body);
           return;
         }
 

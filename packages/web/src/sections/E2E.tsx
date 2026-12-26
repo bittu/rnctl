@@ -248,9 +248,15 @@ export default function E2ESection(): ReactNode {
               {details.screenshots.length === 0 ? (
                 <p className="text-xs text-muted">None reported.</p>
               ) : (
-                <ul className="space-y-0.5 font-mono text-[11px] text-accent">
-                  {details.screenshots.map((path) => <li key={path} className="break-all" title={path}>{cut(path, 72)}</li>)}
-                </ul>
+                <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
+                  {details.screenshots.map((path) => (
+                    <a key={path} href={`/api/artifact?path=${encodeURIComponent(path)}`} target="_blank" rel="noreferrer"
+                      title={path} className="block overflow-hidden rounded border border-line hover:border-accent">
+                      <img src={`/api/artifact?path=${encodeURIComponent(path)}`} alt={path.split('/').pop() ?? path}
+                        className="h-28 w-full bg-ink object-cover" loading="lazy" />
+                    </a>
+                  ))}
+                </div>
               )}
               <KV label="artifacts" value={cut(details.artifactsDir, 40)} />
             </div>
