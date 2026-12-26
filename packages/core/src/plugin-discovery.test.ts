@@ -29,4 +29,46 @@ describe('discoverPlugins', () => {
   it('returns nothing when node_modules is absent', async () => {
     expect(await discoverPlugins(join(tmpdir(), 'rnctl-no-such-dir'))).toEqual([]);
   });
+
+  it('loads local TypeScript plugins from ./.rnctl/plugins', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-local-'));
+    try {
+      const dir = join(root, '.rnctl', 'plugins');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(
+        join(dir, 'hello.ts'),
+        'export default { name: "local-hello", async setup() {} };',
+      );
+
+      const plugins = await discoverPlugins(root);
+      expect(plugins.map((plugin) => plugin.name)).toEqual(['local-hello']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('loads inline and path-referenced plugins from rnctl.config.ts and dedupes by name', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-config-'));
+    try {
+      const dir = join(root, '.rnctl', 'plugins');
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, 'same.ts'), 'export default { name: "local-hello", async setup() {} };');
+      writeFileSync(join(dir, 'extra.ts'), 'export default { name: "config-extra", async setup() {} };');
+      writeFileSync(
+        join(root, 'rnctl.config.ts'),
+        `export default {
+          plugins: [
+            { name: 'inline-one', async setup() {} },
+            './.rnctl/plugins/extra.ts',
+            './.rnctl/plugins/same.ts',
+          ],
+        };`,
+      );
+
+      const plugins = await discoverPlugins(root);
+      expect(plugins.map((plugin) => plugin.name)).toEqual(['config-extra', 'local-hello', 'inline-one']);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });
