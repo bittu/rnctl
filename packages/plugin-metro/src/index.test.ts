@@ -66,15 +66,21 @@ describe('plugin-metro', () => {
 
   it('targets iOS simulators with --udid', async () => {
     const { ctx, rpcs, spawn } = setup();
+    // run-ios is macOS-only; CI runs on Linux, so pin the platform for this test.
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     await plugin.setup(ctx);
-    const result = await rpcs.get('metro.runIos')!.handler({ device: 'IOS-UDID', cwd: '/app' }) as { started: boolean };
-    expect(result.started).toBe(true);
-    expect(spawn).toHaveBeenCalledWith(
-      expect.stringContaining('build:ios:'),
-      'npx',
-      ['react-native', 'run-ios', '--udid', 'IOS-UDID'],
-      { cwd: '/app' },
-    );
+    try {
+      const result = await rpcs.get('metro.runIos')!.handler({ device: 'IOS-UDID', cwd: '/app' }) as { started: boolean };
+      expect(result.started).toBe(true);
+      expect(spawn).toHaveBeenCalledWith(
+        expect.stringContaining('build:ios:'),
+        'npx',
+        ['react-native', 'run-ios', '--udid', 'IOS-UDID'],
+        { cwd: '/app' },
+      );
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it('builds and launches on a targeted Android device', async () => {
