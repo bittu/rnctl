@@ -127,6 +127,8 @@ describe('device actions', () => {
 
   it('picks a supported runtime/device-type pair when creating a simulator', async () => {
     const { ctx, rpcs, exec } = setupActions();
+    // CI runs on Linux; simctl creation is macOS-only, so pin the platform for this test.
+    const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
     exec.mockImplementation(async (command: string, args?: string[]) => {
       if (command === 'xcrun' && args?.[0] === 'simctl' && args[1] === 'list' && args[2] === 'runtimes') {
         return {
@@ -141,13 +143,17 @@ describe('device actions', () => {
       return { stdout: '', stderr: '', exitCode: 0 };
     });
     await plugin.setup(ctx);
-    const result = await rpcs.get('devices.create')!.handler({ platform: 'ios', name: 'TestSim' });
-    expect(result).toMatchObject({ ok: true });
-    expect(exec).toHaveBeenCalledWith('xcrun', [
-      'simctl', 'create', 'TestSim',
-      'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo',
-      'com.apple.CoreSimulator.SimRuntime.iOS-27-1',
-    ]);
+    try {
+      const result = await rpcs.get('devices.create')!.handler({ platform: 'ios', name: 'TestSim' });
+      expect(result).toMatchObject({ ok: true });
+      expect(exec).toHaveBeenCalledWith('xcrun', [
+        'simctl', 'create', 'TestSim',
+        'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo',
+        'com.apple.CoreSimulator.SimRuntime.iOS-27-1',
+      ]);
+    } finally {
+      platformSpy.mockRestore();
+    }
   });
 
   it('captures a PNG screenshot from an Android emulator', async () => {
