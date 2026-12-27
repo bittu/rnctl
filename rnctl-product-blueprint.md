@@ -305,3 +305,17 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 ### 7.6 Testing
 - [ ] In-repo interactive UI tests for web/TUI (currently verified via headless render + ad-hoc CDP).
 - [ ] Codified real-device test harness so the Phase A/B matrix is repeatable in CI.
+
+---
+
+## 8. Platform Parity & Feature Backlog
+
+Guiding principle: **every rnctl capability should work on both iOS and Android wherever the underlying tooling allows**, and the tool should not be macOS-only.
+
+- [ ] **Screen recording + replay** (parity with Radon / lazymobile): `simctl io record` on iOS, `screenrecord` on Android; capture, store, and play back.
+- [ ] **Multi-pane side-by-side logs** with per-level colouring (currently per-source tabs; levels already coloured).
+- [ ] **Storage full CRUD**: auto-detect and list/add/update/delete for AsyncStorage, SQLite and MMKV (MMKV needs a binary parser + app-provided encryption key).
+- [ ] **iOS frame-rate sampling** (parity with Android `gfxinfo`).
+- [ ] **CPU and memory usage** for both platforms (currently absent).
+- [ ] **Windows support**: Android-only on Windows (adb path); make code paths Windows-safe; iOS remains macOS-only.
+- [ ] Keep the capability matrix in the README truthful as parity lands.
