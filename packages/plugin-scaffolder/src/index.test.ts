@@ -33,6 +33,8 @@ describe('plugin scaffolder', () => {
       expect(existsSync(join(dir, 'package.json'))).toBe(true);
       expect(existsSync(join(dir, 'src', 'index.ts'))).toBe(true);
       expect(existsSync(join(dir, 'src', 'index.test.ts'))).toBe(true);
+      expect(existsSync(join(dir, 'src', 'test-harness.ts'))).toBe(true);
+      expect(readFileSync(join(dir, 'src', 'index.test.ts'), 'utf8')).toContain('createMockDaemon');
       expect(JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8'))).toMatchObject({
         name: 'rnctl-plugin-demo',
         publishConfig: { access: 'public' },
