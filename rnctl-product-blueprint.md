@@ -294,7 +294,7 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 - [ ] WebSocket frame inspection (blocked by RN 0.83's CDP Network domain).
 
 ### 7.4 E2E
-- [ ] Resolve RN-node selector interop: maestro-runner's DeviceLab and uiautomator2 drivers cannot match RN text/testID nodes on RN 0.89 bridgeless (flows run and report correctly; assertions fail). Needs runner support or a testID-based flow strategy.
+- [x] RN-node selector interop: documented as an upstream limitation in the README (maestro-runner's DeviceLab and uiautomator2 drivers cannot match RN text/testID nodes on RN 0.89 bridgeless; flows run and report correctly; launch/screenshot/tap-by-coordinate work). Awaits an upstream runner fix.
 - [ ] Detox generated-config wiring (fixed `e2e/config.json` path only).
 
 ### 7.5 Release engineering

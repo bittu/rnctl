@@ -78,6 +78,8 @@ rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 
 Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discovers them and runs them against a booted device, reporting pass/fail and screenshots. `maestro-runner` (single-binary, no JVM) is recommended; official Maestro and Detox also work.
 
+> **Note:** on React Native 0.89 (bridgeless), current runner drivers can fail to match RN text/`testID` elements in `assertVisible`/`tapOn` even though the node exists in the view hierarchy. `launchApp`, `takeScreenshot` and tap-by-coordinate steps work. This is an upstream runner/React Native interop issue, not an rnctl bug; rnctl still reports the run, exit code and reports correctly.
+
 ## Troubleshooting
 
 - **"No rnctl daemon found"** — start one first (`rnctl` or `rnctl web`); commands talk to a local daemon.
