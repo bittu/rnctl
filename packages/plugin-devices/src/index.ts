@@ -1,5 +1,5 @@
-import { readFileSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { definePlugin, z, type DeviceInfo } from '@rnctl/sdk';
 
@@ -84,7 +84,7 @@ export default definePlugin({
         ctx.logger.debug(`AVD discovery failed: ${String(error)}`);
       }
 
-      return devices;
+      return devices.sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted'));
     };
 
     ctx.registerRpc('devices.list', {
@@ -135,7 +135,7 @@ export default definePlugin({
           return result;
         }
         try {
-          const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id]);
+          const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id, '-no-snapshot']);
           emitDeviceChange('device:booted', id, resolved);
           return { ok: true, message: `Emulator starting (pid ${handle.pid ?? 'unknown'})` };
         } catch (error) {
@@ -176,7 +176,7 @@ export default definePlugin({
         const killed = await run('adb', ['-s', id, 'emu', 'kill']);
         if (!killed.ok) return killed;
         try {
-          const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id]);
+          const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id, '-no-snapshot']);
           emitDeviceChange('device:booted', id, resolved);
           return { ok: true, message: `Cold boot started (pid ${handle.pid ?? 'unknown'})` };
         } catch (error) {
@@ -201,6 +201,55 @@ export default definePlugin({
       },
     });
 
+    const androidSdkRoot = (): string =>
+      process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT
+      ?? (process.platform === 'darwin' ? join(homedir(), 'Library', 'Android', 'sdk') : '');
+
+    const androidCreateCommand = (): { executable: string; image?: string } => {
+      const sdk = androidSdkRoot();
+      const manager = join(sdk, 'cmdline-tools', 'latest', 'bin', 'avdmanager');
+      const executable = existsSync(manager) ? manager : 'avdmanager';
+      const imagesDir = join(sdk, 'system-images');
+      let image: string | undefined;
+      try {
+        const apis = readdirSync(imagesDir)
+          .filter((api) => /^android-\d+$/.test(api))
+          .sort((a, b) => Number(b.slice(7)) - Number(a.slice(7)));
+        for (const api of apis) {
+          const tags = readdirSync(join(imagesDir, api));
+          for (const tag of tags) {
+            const abis = readdirSync(join(imagesDir, api, tag));
+            if (abis[0]) { image = `system-images;${api};${tag};${abis[0]}`; break; }
+          }
+          if (image) break;
+        }
+      } catch { /* no system images installed */ }
+      return { executable, image };
+    };
+
+    const latestIosPair = async (): Promise<{ runtime: string; deviceType: string } | undefined> => {
+      try {
+        const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'list', 'runtimes', '-j']);
+        const parsed = JSON.parse(stdout) as {
+          runtimes?: Array<{
+            identifier?: string;
+            version?: string;
+            isAvailable?: boolean;
+            supportedDeviceTypes?: Array<{ identifier?: string; productFamily?: string }>;
+          }>;
+        };
+        const runtime = parsed.runtimes
+          ?.filter((item) => item.identifier?.includes('SimRuntime.iOS-') && item.isAvailable !== false)
+          .sort((a, b) => (b.version ?? '').localeCompare(a.version ?? '', undefined, { numeric: true }))[0];
+        const deviceType = runtime?.supportedDeviceTypes?.find((item) => item.productFamily === 'iPhone')?.identifier
+          ?? runtime?.supportedDeviceTypes?.[0]?.identifier;
+        if (!runtime?.identifier || !deviceType) return undefined;
+        return { runtime: runtime.identifier, deviceType };
+      } catch {
+        return undefined;
+      }
+    };
+
     ctx.registerRpc('devices.create', {
       inputSchema: z.object({
         platform: z.enum(['ios', 'android']),
@@ -211,15 +260,21 @@ export default definePlugin({
       handler: async ({ platform, name, deviceType, runtime }) => {
         if (platform === 'ios') {
           if (process.platform !== 'darwin') return { ok: false, message: 'iOS simulator creation requires macOS' };
+          const pair = runtime && deviceType ? undefined : await latestIosPair();
+          const selectedRuntime = runtime ?? pair?.runtime;
+          const selectedDeviceType = deviceType ?? pair?.deviceType;
+          if (!selectedRuntime || !selectedDeviceType) return { ok: false, message: 'No available iOS runtime or device type found' };
           const result = await run('xcrun', [
-            'simctl', 'create', name,
-            deviceType ?? 'com.apple.CoreSimulator.SimDeviceType.iPhone-16',
-            runtime ?? 'com.apple.CoreSimulator.SimRuntime.iOS-18-0',
+            'simctl', 'create', name, selectedDeviceType, selectedRuntime,
           ]);
           if (result.ok) void ctx.bus.emit('device:created', { name, platform });
           return result;
         }
-        const avd = await run('avdmanager', ['create', 'avd', '-n', name, '-k', deviceType ?? 'pixel_8', '-d', 'pixel_8']);
+        const { executable, image } = androidCreateCommand();
+        if (!image) return { ok: false, message: 'No Android system image installed; install one with sdkmanager first' };
+        const args = ['-s', 'create', 'avd', '-n', name, '-k', image];
+        if (deviceType) args.push('-d', deviceType);
+        const avd = await run(executable, args);
         if (avd.ok) void ctx.bus.emit('device:created', { name, platform });
         return avd;
       },

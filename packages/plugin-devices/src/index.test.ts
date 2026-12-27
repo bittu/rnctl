@@ -1,4 +1,6 @@
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin, { parseAdb, parseAvds, parseSimctl } from './index.js';
@@ -54,7 +56,7 @@ describe('device actions', () => {
     await plugin.setup(ctx);
     const result = await rpcs.get('devices.boot')!.handler({ id: 'Pixel_9', platform: 'android' });
     expect(result).toEqual({ ok: true, message: 'Emulator starting (pid 99)' });
-    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9']);
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
     expect(emit).toHaveBeenCalledWith('device:booted', { id: 'Pixel_9', deviceId: 'Pixel_9', platform: 'android' });
   });
 
@@ -64,15 +66,25 @@ describe('device actions', () => {
 
     expect(await rpcs.get('devices.coldBoot')!.handler({ id: 'Pixel_9', platform: 'android' }))
       .toMatchObject({ ok: true });
-    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9']);
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
 
     expect(await rpcs.get('devices.erase')!.handler({ id: 'emulator-5554', platform: 'android' }))
       .toMatchObject({ ok: true });
     expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'wipe', 'data', 'cache', 'sdcard']);
 
-    expect(await rpcs.get('devices.create')!.handler({ platform: 'android', name: 'Pixel_Test', deviceType: 'pixel_8' }))
-      .toMatchObject({ ok: true });
-    expect(exec).toHaveBeenCalledWith('avdmanager', ['create', 'avd', '-n', 'Pixel_Test', '-k', 'pixel_8', '-d', 'pixel_8']);
+    const sdk = mkdtempSync(join(tmpdir(), 'rnctl-sdk-'));
+    mkdirSync(join(sdk, 'system-images', 'android-35', 'google_apis', 'x86_64'), { recursive: true });
+    vi.stubEnv('ANDROID_HOME', sdk);
+    try {
+      expect(await rpcs.get('devices.create')!.handler({ platform: 'android', name: 'Pixel_Test' }))
+        .toMatchObject({ ok: true });
+      expect(exec).toHaveBeenCalledWith('avdmanager', [
+        '-s', 'create', 'avd', '-n', 'Pixel_Test', '-k', 'system-images;android-35;google_apis;x86_64',
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(sdk, { recursive: true, force: true });
+    }
 
     expect(await rpcs.get('devices.reverse')!.handler({ id: 'emulator-5554', platform: 'android', port: 8081 }))
       .toMatchObject({ ok: true });
@@ -95,6 +107,31 @@ describe('device actions', () => {
     expect(exec).toHaveBeenNthCalledWith(3, 'adb', [
       '-s', 'emulator-5554', 'shell', 'monkey', '-p', 'com.example',
       '-c', 'android.intent.category.LAUNCHER', '1',
+    ]);
+  });
+
+  it('picks a supported runtime/device-type pair when creating a simulator', async () => {
+    const { ctx, rpcs, exec } = setupActions();
+    exec.mockImplementation(async (command: string, args?: string[]) => {
+      if (command === 'xcrun' && args?.[0] === 'simctl' && args[1] === 'list' && args[2] === 'runtimes') {
+        return {
+          stdout: JSON.stringify({ runtimes: [
+            { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-18-1', version: '18.1', isAvailable: true, supportedDeviceTypes: [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-16', productFamily: 'iPhone' }] },
+            { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-27-1', version: '27.1', isAvailable: true, supportedDeviceTypes: [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo', productFamily: 'iPhone' }] },
+            { identifier: 'com.apple.CoreSimulator.SimRuntime.iOS-99-0', version: '99.0', isAvailable: false, supportedDeviceTypes: [] },
+          ] }),
+          stderr: '', exitCode: 0,
+        };
+      }
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
+    await plugin.setup(ctx);
+    const result = await rpcs.get('devices.create')!.handler({ platform: 'ios', name: 'TestSim' });
+    expect(result).toMatchObject({ ok: true });
+    expect(exec).toHaveBeenCalledWith('xcrun', [
+      'simctl', 'create', 'TestSim',
+      'com.apple.CoreSimulator.SimDeviceType.iPhone-Duo',
+      'com.apple.CoreSimulator.SimRuntime.iOS-27-1',
     ]);
   });
 

@@ -19,10 +19,12 @@ export const commands = {
   iosStatusBar: (id: string, args: string[]) => ['simctl', 'status_bar', id, 'override', ...args],
   iosPush: (id: string, bundleId: string, payloadPath: string) => ['simctl', 'push', id, bundleId, payloadPath],
   androidGeo: (id: string, lat: number, lon: number) => ['emu', 'geo', 'fix', String(lon), String(lat)],
-  androidAppearance: (id: string, mode: 'dark' | 'light') => ['shell', 'cmd', 'uimode', 'night', mode === 'dark' ? 'yes' : 'no'],
+  androidAppearance: (id: string, mode: 'dark' | 'light') => ['shell', 'settings', 'put', 'secure', 'ui_night_mode', mode === 'dark' ? '2' : '1'],
   androidBattery: (id: string, level: number) => ['shell', 'dumpsys', 'battery', 'set', 'level', String(level)],
   androidNetwork: (id: string, profile: string) => ['emu', 'network', 'speed', profile],
-  iosAirplane: (id: string, enabled: boolean) => ['simctl', 'status_bar', id, 'override', '--airplaneMode', enabled ? 'active' : 'inactive'],
+  iosAirplane: (id: string, enabled: boolean) => enabled
+    ? ['simctl', 'status_bar', id, 'override', '--cellularMode', 'notSupported']
+    : ['simctl', 'status_bar', id, 'clear'],
   androidAirplane: (id: string, enabled: boolean) => ['shell', enabled ? 'svc wifi disable && svc data disable' : 'svc wifi enable && svc data enable'],
   iosReset: (id: string, what: string) => {
     if (what === 'location') return ['simctl', 'location', id, 'clear'];
@@ -34,7 +36,7 @@ export const commands = {
     if (what === 'airplane') return commands.androidAirplane(id, false);
     if (what === 'network') return ['emu', 'network', 'speed', 'full'];
     if (what === 'battery') return ['shell', 'dumpsys', 'battery', 'reset'];
-    if (what === 'appearance') return ['shell', 'cmd', 'uimode', 'night', 'no'];
+    if (what === 'appearance') return ['shell', 'settings', 'put', 'secure', 'ui_night_mode', '0'];
     return ['shell', 'dumpsys', 'battery', 'reset'];
   },
 };

@@ -7,7 +7,9 @@ describe('simulator tweak commands', () => {
     expect(commands.iosLocation('IOS-1', 12.5, -77.2)).toEqual(['simctl', 'location', 'IOS-1', 'set', '12.5,-77.2']);
     expect(commands.androidGeo('emulator-5554', 12.5, -77.2)).toEqual(['emu', 'geo', 'fix', '-77.2', '12.5']);
     expect(commands.iosAppearance('IOS-1', 'dark')).toEqual(['simctl', 'ui', 'IOS-1', 'appearance', 'dark']);
-    expect(commands.androidAppearance('emulator-5554', 'light')).toEqual(['shell', 'cmd', 'uimode', 'night', 'no']);
+    expect(commands.androidAppearance('emulator-5554', 'light')).toEqual([
+      'shell', 'settings', 'put', 'secure', 'ui_night_mode', '1',
+    ]);
   });
 
   it('builds the clean status bar preset', () => {
@@ -17,8 +19,9 @@ describe('simulator tweak commands', () => {
 
   it('builds airplane mode commands for both platforms', () => {
     expect(commands.iosAirplane('IOS-1', true)).toEqual([
-      'simctl', 'status_bar', 'IOS-1', 'override', '--airplaneMode', 'active',
+      'simctl', 'status_bar', 'IOS-1', 'override', '--cellularMode', 'notSupported',
     ]);
+    expect(commands.iosAirplane('IOS-1', false)).toEqual(['simctl', 'status_bar', 'IOS-1', 'clear']);
     expect(commands.androidAirplane('emulator-5554', false)).toEqual([
       'shell', 'svc wifi enable && svc data enable',
     ]);

@@ -62,7 +62,8 @@ export default definePlugin({
         try {
           const outcome = await ctx.processes.exec(command.executable, command.args);
           const message = (outcome.stderr || outcome.stdout).trim().split('\n')[0] ?? 'ok';
-          results.push({ ...target, ok: outcome.exitCode === 0, message: message.slice(0, 160) || 'ok' });
+          // `am start` exits 0 even when no app can handle the intent, but prints "Error:".
+          results.push({ ...target, ok: outcome.exitCode === 0 && !/^Error:/.test(message), message: message.slice(0, 160) || 'ok' });
         } catch (error) {
           results.push({ ...target, ok: false, message: String(error) });
         }
@@ -97,7 +98,7 @@ export default definePlugin({
 
     const darkMode = async (enabled: boolean) => {
       const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
-        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'cmd', 'uimode', 'night', enabled ? 'yes' : 'no'] }
+        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'settings', 'put', 'secure', 'ui_night_mode', enabled ? '2' : '1'] }
         : { executable: 'xcrun', args: ['simctl', 'ui', target.id, 'appearance', enabled ? 'dark' : 'light'] });
       return { results, sent: results.filter((result) => result.ok).length };
     };

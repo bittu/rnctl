@@ -50,7 +50,7 @@ describe('plugin-broadcast', () => {
     await plugin.setup(ctx);
     const result = await rpcs.get('broadcast.darkMode')!.handler({ enabled: true }) as { sent: number };
     expect(result.sent).toBe(expectedSent);
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'cmd', 'uimode', 'night', 'yes']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'settings', 'put', 'secure', 'ui_night_mode', '2']);
     if (process.platform === 'darwin') {
       expect(exec).toHaveBeenCalledWith('xcrun', ['simctl', 'ui', 'IOS-1', 'appearance', 'dark']);
     }
