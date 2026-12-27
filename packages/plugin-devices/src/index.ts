@@ -106,6 +106,35 @@ export default definePlugin({
       if (platform) return platform;
       return (await discover()).find((device) => device.id === id)?.platform;
     };
+    const resolveAndroidSerial = async (avdName: string, timeoutMs = 120000): Promise<string | undefined> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        try {
+          const { stdout } = await ctx.processes.exec('adb', ['devices']);
+          for (const line of stdout.split('\n').slice(1)) {
+            const [serial, state] = line.trim().split(/\s+/);
+            if (!serial || state !== 'device') continue;
+            const name = await ctx.processes.exec('adb', ['-s', serial, 'emu', 'avd', 'name']);
+            if (name.stdout.trim().split('\n')[0]?.trim() === avdName) return serial;
+          }
+        } catch { /* adb busy or emulator not attached yet */ }
+        await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      }
+      return undefined;
+    };
+
+    const waitForAndroidBoot = async (id: string, timeoutMs = 120000): Promise<boolean> => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        try {
+          const { stdout, exitCode } = await ctx.processes.exec('adb', ['-s', id, 'shell', 'getprop', 'sys.boot_completed']);
+          if (exitCode === 0 && stdout.trim() === '1') return true;
+        } catch { /* device not visible to adb yet */ }
+        await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      }
+      return false;
+    };
+
     const run = async (command: string, args: string[]): Promise<ActionResult> => {
       try {
         const result = await ctx.processes.exec(command, args);
@@ -136,8 +165,12 @@ export default definePlugin({
         }
         try {
           const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id, '-no-snapshot']);
+          const serial = await resolveAndroidSerial(id);
+          if (!serial || !await waitForAndroidBoot(serial)) {
+            return { ok: false, message: `Emulator started (pid ${handle.pid ?? 'unknown'}) but did not report boot completion` };
+          }
           emitDeviceChange('device:booted', id, resolved);
-          return { ok: true, message: `Emulator starting (pid ${handle.pid ?? 'unknown'})` };
+          return { ok: true, message: `Emulator booted (${serial}, pid ${handle.pid ?? 'unknown'})` };
         } catch (error) {
           return { ok: false, message: String(error) };
         }
@@ -177,8 +210,13 @@ export default definePlugin({
         if (!killed.ok) return killed;
         try {
           const handle = await ctx.processes.spawn(`emulator:${id}`, 'emulator', ['-avd', id, '-no-snapshot']);
+          const serial = await resolveAndroidSerial(id);
+          if (!serial || !await waitForAndroidBoot(serial)) {
+            return { ok: false, message: `Emulator started (pid ${handle.pid ?? 'unknown'}) but did not report boot completion` };
+          }
+          emitDeviceChange('device:shutdown', id, resolved);
           emitDeviceChange('device:booted', id, resolved);
-          return { ok: true, message: `Cold boot started (pid ${handle.pid ?? 'unknown'})` };
+          return { ok: true, message: `Cold boot completed (${serial}, pid ${handle.pid ?? 'unknown'})` };
         } catch (error) {
           return { ok: false, message: String(error) };
         }
@@ -339,9 +377,13 @@ export default definePlugin({
         if (resolved === 'ios') {
           return iosOnly() ?? run('xcrun', ['simctl', 'launch', id, app]);
         }
-        return run('adb', [
-          '-s', id, 'shell', 'monkey', '-p', app, '-c', 'android.intent.category.LAUNCHER', '1',
-        ]);
+        // monkey aborts with exit 251 even when the app launches; resolve the launcher activity instead.
+        const resolvedActivity = await ctx.processes.exec('adb', ['-s', id, 'shell', 'cmd', 'package', 'resolve-activity', '--brief', app]);
+        const activity = resolvedActivity.stdout.trim().split('\n').at(-1)?.trim();
+        if (!activity || resolvedActivity.exitCode !== 0) {
+          return { ok: false, message: `No launcher activity found for ${app}` };
+        }
+        return run('adb', ['-s', id, 'shell', 'am', 'start', '-n', activity]);
       },
     });
 

@@ -68,7 +68,17 @@ export class ProcessSupervisor implements Processes {
       this.handles.delete(id);
       return;
     }
+    const exited = new Promise<void>((resolve) => {
+      if (child.exitCode !== null) return resolve();
+      child.once('exit', () => resolve());
+    });
     child.kill(signal as NodeJS.Signals);
+    await Promise.race([exited, new Promise<void>((resolve) => { setTimeout(resolve, 2000); })]);
+    if (child.exitCode === null) {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    this.handles.delete(id);
   }
 
   async write(id: string, input: string): Promise<void> {

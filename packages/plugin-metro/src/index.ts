@@ -1,6 +1,32 @@
 import { definePlugin, z } from '@rnctl/sdk';
+import WebSocket from 'ws';
 
 const PROCESS_ID = 'metro';
+const METRO_PORT = 8081;
+
+/** Reloads the connected app through Metro's CDP inspector; stdin keystrokes are ignored in non-interactive Metro. */
+async function reloadViaInspector(): Promise<{ sent: boolean; message: string }> {
+  const response = await fetch(`http://127.0.0.1:${METRO_PORT}/json`);
+  const targets = await response.json() as Array<{ webSocketDebuggerUrl?: string }>;
+  const target = targets.find((candidate) => candidate.webSocketDebuggerUrl);
+  if (!target?.webSocketDebuggerUrl) return { sent: false, message: 'No debug target is connected to Metro' };
+
+  // Metro's inspector proxy rejects clients without an allowed Origin header.
+  const socket = new WebSocket(target.webSocketDebuggerUrl, {
+    headers: { Origin: `http://127.0.0.1:${METRO_PORT}` },
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      socket.on('open', resolve);
+      socket.on('error', (error: Error) => reject(error));
+    });
+    socket.send(JSON.stringify({ id: 1, method: 'Page.enable' }));
+    socket.send(JSON.stringify({ id: 2, method: 'Page.reload', params: {} }));
+    return { sent: true, message: 'JS reloaded via inspector' };
+  } finally {
+    socket.close();
+  }
+}
 
 export default definePlugin({
   name: '@rnctl/plugin-metro',
@@ -81,23 +107,31 @@ export default definePlugin({
       });
     }
 
-    for (const [method, key, label] of [
-      ['metro.reload', 'r', 'Reload'],
-      ['metro.devMenu', 'd', 'Dev menu'],
-    ] as const) {
-      ctx.registerRpc(method, {
-        inputSchema: z.object({}),
-        handler: async () => {
-          try {
-            await ctx.processes.write(PROCESS_ID, key);
-            return { sent: true };
-          } catch (error) {
-            ctx.logger.debug(`${label} skipped: ${String(error)}`);
-            return { sent: false };
-          }
-        },
-      });
-    }
+    ctx.registerRpc('metro.reload', {
+      inputSchema: z.object({}),
+      handler: async () => {
+        try {
+          return await reloadViaInspector();
+        } catch (error) {
+          ctx.logger.debug(`Reload skipped: ${String(error)}`);
+          return { sent: false, message: String(error) };
+        }
+      },
+    });
+
+    // shortcut: the dev menu needs interactive Metro stdin or a device gesture; no CDP equivalent.
+    ctx.registerRpc('metro.devMenu', {
+      inputSchema: z.object({}),
+      handler: async () => {
+        try {
+          await ctx.processes.write(PROCESS_ID, 'd');
+          return { sent: true, message: 'Dev menu key sent to Metro' };
+        } catch (error) {
+          ctx.logger.debug(`Dev menu skipped: ${String(error)}`);
+          return { sent: false, message: String(error) };
+        }
+      },
+    });
 
     ctx.registerCommand({
       name: 'metro',

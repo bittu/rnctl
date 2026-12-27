@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
+import WebSocket from 'ws';
 
 export interface NetworkEntry {
   id: string;
@@ -170,8 +171,11 @@ export default definePlugin({
           const target = targets.find((candidate) => candidate.webSocketDebuggerUrl);
           if (!target) return { attached: false, message: 'No debug target is connected to Metro' };
 
-          socket = new WebSocket(target.webSocketDebuggerUrl);
-          socket.onmessage = (event: MessageEvent<string>) => onMessage(String(event.data));
+          // Metro's inspector proxy rejects clients without an allowed Origin header.
+          socket = new WebSocket(target.webSocketDebuggerUrl, {
+            headers: { Origin: `http://127.0.0.1:${port}` },
+          });
+          socket.on('message', (data: WebSocket.RawData) => onMessage(String(data)));
           await new Promise<void>((resolve, reject) => {
             socket!.onopen = () => resolve();
             socket!.onerror = () => reject(new Error('Could not connect to the CDP target'));

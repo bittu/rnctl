@@ -142,12 +142,26 @@ importers:
       '@rnctl/sdk':
         specifier: workspace:*
         version: link:../sdk
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   packages/plugin-network:
     dependencies:
       '@rnctl/sdk':
         specifier: workspace:*
         version: link:../sdk
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
+    devDependencies:
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
 
   packages/plugin-perf:
     dependencies:

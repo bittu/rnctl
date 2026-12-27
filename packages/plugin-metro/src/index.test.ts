@@ -2,6 +2,22 @@ import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin from './index.js';
 
+const wsSends: string[] = [];
+
+vi.mock('ws', async () => {
+  const { EventEmitter } = await import('node:events');
+  class FakeWebSocket extends EventEmitter {
+    constructor(public url: string, public options?: unknown) {
+      super();
+      void options;
+      setTimeout(() => this.emit('open'), 0);
+    }
+    send(data: string): void { wsSends.push(data); }
+    close(): void { this.emit('close'); }
+  }
+  return { default: FakeWebSocket };
+});
+
 function setup() {
   const rpcs = new Map<string, RpcMethod>();
   const spawn = vi.fn(async () => ({ id: 'metro', pid: 1234 }));
@@ -79,10 +95,31 @@ describe('plugin-metro', () => {
     const { ctx, rpcs, write } = setup();
     await plugin.setup(ctx);
 
-    expect(await rpcs.get('metro.reload')!.handler({})).toEqual({ sent: true });
-    expect(await rpcs.get('metro.devMenu')!.handler({})).toEqual({ sent: true });
-    expect(write).toHaveBeenNthCalledWith(1, 'metro', 'r');
-    expect(write).toHaveBeenNthCalledWith(2, 'metro', 'd');
+    expect(await rpcs.get('metro.devMenu')!.handler({})).toEqual({ sent: true, message: 'Dev menu key sent to Metro' });
+    expect(write).toHaveBeenCalledWith('metro', 'd');
+  });
+
+  it('reloads through the CDP inspector when a debug target is connected', async () => {
+    const { ctx, rpcs, write } = setup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      json: async () => [{ webSocketDebuggerUrl: 'ws://127.0.0.1:8081/inspector/debug' }],
+    })));
+    await plugin.setup(ctx);
+
+    const result = await rpcs.get('metro.reload')!.handler({}) as { sent: boolean };
+    expect(result.sent).toBe(true);
+    expect(wsSends.some((data) => data.includes('Page.reload'))).toBe(true);
+    expect(write).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('reports reload as not sent when no debug target is connected', async () => {
+    const { ctx, rpcs } = setup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => [] })));
+    await plugin.setup(ctx);
+    expect(await rpcs.get('metro.reload')!.handler({}))
+      .toEqual({ sent: false, message: 'No debug target is connected to Metro' });
+    vi.unstubAllGlobals();
   });
 
   it('does not throw when Metro is already running', async () => {

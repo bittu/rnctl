@@ -55,6 +55,16 @@ describe('ProcessSupervisor', () => {
     expect(supervisor.get('long')).toBeUndefined();
   });
 
+  it('allows respawning the same id immediately after stop', async () => {
+    const supervisor = new ProcessSupervisor();
+    await supervisor.spawn('restart-me', node, ['-e', forever]);
+    await supervisor.stop('restart-me');
+
+    const respawned = await supervisor.spawn('restart-me', node, ['-e', forever]);
+    expect(respawned.pid).toBeGreaterThan(0);
+    await supervisor.stop('restart-me');
+  });
+
   it('writes to a spawned process stdin', async () => {
     let resolveOutput!: () => void;
     const output = new Promise<void>((resolve) => { resolveOutput = resolve; });

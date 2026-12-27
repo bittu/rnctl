@@ -52,10 +52,16 @@ function setupActions() {
 
 describe('device actions', () => {
   it('boots an Android AVD through the process gateway', async () => {
-    const { ctx, rpcs, spawn, emit } = setupActions();
+    const { ctx, rpcs, exec, spawn, emit } = setupActions();
+    exec.mockImplementation(async (command: string, args?: string[]) => {
+      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
+      if (args?.includes('getprop')) return { stdout: '1\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
     await plugin.setup(ctx);
     const result = await rpcs.get('devices.boot')!.handler({ id: 'Pixel_9', platform: 'android' });
-    expect(result).toEqual({ ok: true, message: 'Emulator starting (pid 99)' });
+    expect(result).toEqual({ ok: true, message: 'Emulator booted (emulator-5554, pid 99)' });
     expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
     expect(emit).toHaveBeenCalledWith('device:booted', { id: 'Pixel_9', deviceId: 'Pixel_9', platform: 'android' });
   });
@@ -64,8 +70,14 @@ describe('device actions', () => {
     const { ctx, rpcs, exec, spawn } = setupActions();
     await plugin.setup(ctx);
 
+    exec.mockImplementation(async (command: string, args?: string[]) => {
+      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
+      if (args?.includes('getprop')) return { stdout: '1\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
     expect(await rpcs.get('devices.coldBoot')!.handler({ id: 'Pixel_9', platform: 'android' }))
-      .toMatchObject({ ok: true });
+      .toMatchObject({ ok: true, message: expect.stringContaining('Cold boot completed') });
     expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
 
     expect(await rpcs.get('devices.erase')!.handler({ id: 'emulator-5554', platform: 'android' }))
@@ -97,6 +109,10 @@ describe('device actions', () => {
 
     await rpcs.get('devices.shutdown')!.handler({ id: 'emulator-5554', platform: 'android' });
     await rpcs.get('devices.installApp')!.handler({ id: 'emulator-5554', platform: 'android', path: '/tmp/app.apk' });
+    exec.mockImplementation(async (command: string, args?: string[]) => {
+      if (args?.includes('resolve-activity')) return { stdout: 'priority=0 preferredOrder=0\ncom.example/.MainActivity\n', stderr: '', exitCode: 0 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
     await rpcs.get('devices.runApp')!.handler({ id: 'emulator-5554', platform: 'android', app: 'com.example' });
 
     expect(emit).toHaveBeenCalledWith('device:shutdown', {
@@ -104,9 +120,8 @@ describe('device actions', () => {
     });
     expect(exec).toHaveBeenNthCalledWith(1, 'adb', ['-s', 'emulator-5554', 'emu', 'kill']);
     expect(exec).toHaveBeenNthCalledWith(2, 'adb', ['-s', 'emulator-5554', 'install', '-r', '/tmp/app.apk']);
-    expect(exec).toHaveBeenNthCalledWith(3, 'adb', [
-      '-s', 'emulator-5554', 'shell', 'monkey', '-p', 'com.example',
-      '-c', 'android.intent.category.LAUNCHER', '1',
+    expect(exec).toHaveBeenCalledWith('adb', [
+      '-s', 'emulator-5554', 'shell', 'am', 'start', '-n', 'com.example/.MainActivity',
     ]);
   });
 
