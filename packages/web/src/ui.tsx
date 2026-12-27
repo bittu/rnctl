@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { NetworkEntry } from './rpc';
 
 export type Tone = 'accent' | 'good' | 'warn' | 'bad' | 'muted' | 'text';
@@ -147,6 +147,33 @@ export function redactEntry(entry: NetworkEntry): NetworkEntry {
     requestHeaders: Object.fromEntries(redactHeaders(entry.requestHeaders)),
     responseHeaders: Object.fromEntries(redactHeaders(entry.responseHeaders)),
   };
+}
+
+export function JsonTree({ value, name, depth = 0 }: { value: unknown; name?: string; depth?: number }): ReactNode {
+  const [open, setOpen] = useState(depth < 2);
+  if (value === null || typeof value !== 'object') {
+    return (
+      <div className="font-mono text-[11px]" style={{ paddingLeft: depth * 12 }}>
+        {name && <span className="text-muted">{name}: </span>}
+        <span className={typeof value === 'string' ? 'text-accent' : typeof value === 'number' || typeof value === 'boolean' ? 'text-good' : 'text-muted'}>
+          {JSON.stringify(value)}
+        </span>
+      </div>
+    );
+  }
+  const entries: Array<[string, unknown]> = Array.isArray(value)
+    ? value.map((item, index) => [String(index), item])
+    : Object.entries(value as Record<string, unknown>);
+  return (
+    <div className="font-mono text-[11px]">
+      <button type="button" onClick={() => setOpen(!open)} className="text-left hover:text-inktext" style={{ paddingLeft: depth * 12 }}>
+        <span className="text-muted">{open ? '▾' : '▸'} </span>
+        {name && <span className="text-muted">{name}: </span>}
+        <span className="text-muted">{Array.isArray(value) ? `[${entries.length}]` : `{${entries.length}}`}</span>
+      </button>
+      {open && entries.map(([key, item]) => <JsonTree key={key} name={key} value={item} depth={depth + 1} />)}
+    </div>
+  );
 }
 
 /** shortcut: request postData is not captured by this CDP Network domain; non-GET commands omit --data. */

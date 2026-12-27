@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import type { LogEntry, LogLevel, LogSource, NetworkEntry, NetworkStatus } from '../rpc';
 import { useDashboard } from '../App';
-import { Btn, Empty, Panel, TONE_CLASS, clock, cut, reasonText, redactEntry, redactHeaders, toCurl } from '../ui';
+import { Btn, Empty, JsonTree, Panel, TONE_CLASS, clock, cut, reasonText, redactEntry, redactHeaders, toCurl } from '../ui';
 
 interface Tab { key: string; label: string; sourceId?: string; sessionId?: string }
 
@@ -30,6 +30,7 @@ export default function LogsSection(): ReactNode {
   const [networkRows, setNetworkRows] = useState<NetworkEntry[]>([]);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
+  const [body, setBody] = useState<{ requestId: string; text?: string; base64Encoded?: boolean } | null>(null);
 
   useEffect(() => {
     void client.call<{ sources: LogSource[] }>('logs.sources')
@@ -88,6 +89,14 @@ export default function LogsSection(): ReactNode {
     return [...networkRows, ...networkEntries].filter((row) => !seen.has(row.id) && Boolean(seen.add(row.id)));
   }, [networkRows, networkEntries]);
   const detail = networkList.find((row) => row.id === selectedRequest);
+
+  const selectRequest = (row: NetworkEntry): void => {
+    setSelectedRequest(row.id);
+    setBody(null);
+    void client.call<{ available: boolean; body?: string; base64Encoded?: boolean }>('network.body', { requestId: row.requestId })
+      .then((result) => setBody({ requestId: row.requestId, text: result.body, base64Encoded: result.base64Encoded }))
+      .catch(() => setBody({ requestId: row.requestId }));
+  };
 
   const toggleNetwork = (): void => {
     const method = networkStatus?.attached ? 'network.detach' : 'network.attach';
@@ -180,7 +189,7 @@ export default function LogsSection(): ReactNode {
                     let target = row.url;
                     try { target = `${new URL(row.url).host}${new URL(row.url).pathname}`; } catch { /* keep raw url */ }
                     return (
-                      <tr key={row.id} onClick={() => setSelectedRequest(row.id)}
+                      <tr key={row.id} onClick={() => selectRequest(row)}
                         className={`cursor-pointer border-b border-line/60 hover:bg-surface ${detail?.id === row.id ? 'bg-surface' : ''}`}>
                         <td className="py-1.5 pr-3 text-muted">{clock(row.timestamp)}</td>
                         <td className="py-1.5 pr-3 text-accent">{cut(row.method, 5)}</td>
@@ -231,6 +240,26 @@ export default function LogsSection(): ReactNode {
                   </div>
                 ))}
               </div>
+              {body?.requestId === detail.requestId && (
+                <div className="mt-4">
+                  <h4 className="mb-1 font-mono text-[11px] uppercase tracking-wider text-muted">Response body</h4>
+                  {!body.text ? <p className="text-xs text-muted">No body captured.</p> : (() => {
+                    let text = body.text;
+                    if (body.base64Encoded) {
+                      try { text = atob(body.text); } catch { /* show raw */ }
+                    }
+                    try {
+                      return (
+                        <div className="max-h-48 overflow-auto rounded bg-ink p-2">
+                          <JsonTree value={JSON.parse(text) as unknown} />
+                        </div>
+                      );
+                    } catch {
+                      return <pre className="max-h-48 overflow-auto rounded bg-ink p-2 font-mono text-[11px] text-inktext">{cut(text, 8000)}</pre>;
+                    }
+                  })()}
+                </div>
+              )}
             </div>
           )}
         </>
