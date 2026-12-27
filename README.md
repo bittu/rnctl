@@ -1,45 +1,94 @@
 # rnctl
 
-One mission control for React Native. Boot devices, run Metro, stream unified native + JS logs, inspect network/storage/perf, run E2E flows, and expose it all to AI coding agents — without Xcode or Android Studio.
+One mission control for React Native. Boot simulators and emulators, run Metro, stream unified native + JS logs, inspect network traffic and app storage, sample frame rate, tweak device state, run E2E flows — and expose all of it to AI coding agents over MCP. No Xcode or Android Studio required for day-to-day work.
 
-## Quick start
+## Prerequisites
+
+| Requirement | Why |
+| :--- | :--- |
+| **Node.js 24 LTS** (`>=24.0.0`, tested on 24.24.0) | runtime floor; older majors are unsupported |
+| **Xcode + iOS Simulators** (macOS only) | iOS device control via `xcrun simctl` |
+| **Android SDK** (`adb`, `emulator`) | Android device control |
+| **A React Native or Expo project** | rnctl detects the project and its `package.json` scripts |
+| **React Native 0.83+** | required for the zero-SDK network inspector |
+| Optional: **Maestro / maestro-runner / Detox** | E2E flow discovery and runs |
+
+> rnctl works best inside an RN/Expo project. Outside one it still runs, but shows a warning and skips project-aware features.
+
+## Install & run
 
 ```sh
-nvm use                 # Node >= 26.4 (see .nvmrc)
-pnpm install
-pnpm build
-node packages/cli/dist/bin.js        # local dashboard
+npx @rnctl/cli            # terminal dashboard (also installs `rnctl` and `rnc`)
 ```
 
-Published CLI: `npx @rnctl/cli` (also installs `rnctl` and `rnc` bins).
+or from a clone:
 
-## Dashboard
+```sh
+nvm use                   # Node 24 (see .nvmrc)
+pnpm install && pnpm build
+node packages/cli/dist/bin.js
+```
 
-Nine sections in both the terminal (OpenTUI) and browser dashboards:
-
-| Section | What it does |
-| :--- | :--- |
-| Devices | Booted-first iOS/Android list; boot, shutdown, install and run actions |
-| Logs | Per-source tabs (Metro, Android, iOS, JS console, Network) with live entries |
-| Metro | Start/stop, reload, dev menu and project package.json scripts |
-| Environment | Doctor checks and guarded cache cleanup (`nuke`) |
-| Broadcast | Reload, deep link and dark mode across all booted devices |
-| Storage | AsyncStorage/SQLite explorer with confirmed writes and backups |
-| Perf | Crash collection, symbolication and Android frame-rate sampling |
-| Tweaks | Location, appearance, status bar, network, battery and mock push |
-| E2E | Maestro/Detox flow discovery and device-targeted runs |
+Both dashboards show the same nine sections: **Devices, Logs, Metro, Environment, Broadcast, Storage, Perf, Tweaks, E2E**. The terminal UI is OpenTUI (mouse + keyboard); `rnctl web` opens the browser dashboard on the same live daemon.
 
 ## CLI commands
 
-`rnctl [dashboard] · devices · metro · nuke · broadcast · mcp · plugin create · web · up · logs`
-
 ```sh
-rnctl nuke --dry-run         # preview cache cleanup
-rnctl broadcast reload       # reload every booted device
-rnctl mcp                    # MCP server (stdio) for Claude Code / Cursor / Windsurf / Copilot
-rnctl plugin create myplugin # scaffold a publishable rnctl-plugin-myplugin
+rnctl                     # terminal dashboard
+rnctl web                 # browser dashboard
+rnctl up                  # start Metro + dashboard
+rnctl devices             # list simulators / emulators
+rnctl metro start|stop    # control Metro
+rnctl logs --level warn --regex 'error'   # live log tail with filters
+rnctl nuke --dry-run      # preview cache cleanup; --yes to actually clean
+rnctl broadcast reload|shake|deeplink <url>|dark on|off
+rnctl mcp                 # MCP server (stdio) for Claude Code / Cursor / Windsurf / Copilot
+rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 ```
+
+## Capability matrix
+
+| Capability | iOS | Android |
+| :--- | :--- | :--- |
+| Boot / cold boot / shutdown / create | ✅ | ✅ |
+| Erase (factory reset) | ✅ | ❌ recreate the AVD instead |
+| Install & run app, screenshot, `adb reverse` | ✅ / ✅ / ✅ / — | ✅ / ✅ / ✅ / ✅ |
+| Metro start/stop/restart/reload | ✅ | ✅ |
+| Dev menu | ⚠️ no CLI trigger | ✅ (MENU keyevent) |
+| Build & launch (`run-ios` / `run-android`) | ✅ | ✅ |
+| Unified logs + live tail (level/regex/PID) | ✅ | ✅ |
+| Network capture (HTTP(S), bodies, copy as cURL) | ✅ RN 0.83+ | ✅ RN 0.83+ |
+| WebSocket frames | ❌ RN Network-domain limit | ❌ same |
+| Storage: AsyncStorage / SQLite read + confirmed write | ✅ | ✅ |
+| Storage: MMKV / SecureStore | ❌ unsupported | ❌ unsupported |
+| Frame rate sampling | ❌ | ✅ (`gfxinfo`) |
+| Crash collection + JS symbolication | ✅ | ✅ |
+| Tweaks: location, appearance, status bar, network, battery, airplane | ✅ | ✅ |
+| Mock push | ✅ | ❌ needs root/FCM |
+| Broadcast: reload, deep link, dark mode | ✅ | ✅ |
+| Broadcast: shake | ❌ | ✅ |
+| E2E: Maestro / maestro-runner / Detox | ✅ | ✅ |
+
+## MCP for AI agents
+
+`rnctl mcp` exposes live device state, logs, network, storage, perf and screenshots as MCP tools (stdio by default; `--http` for a local Streamable HTTP endpoint). Point Claude Code, Cursor, Windsurf or Copilot at it to let agents boot devices, read logs and capture screenshots while they work.
+
+## E2E flows
+
+Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discovers them and runs them against a booted device, reporting pass/fail and screenshots. `maestro-runner` (single-binary, no JVM) is recommended; official Maestro and Detox also work.
+
+## Troubleshooting
+
+- **"No rnctl daemon found"** — start one first (`rnctl` or `rnctl web`); commands talk to a local daemon.
+- **Metro port 8081 in use** — another Metro/daemon holds it; stop it or run `rnctl up` from a clean state.
+- **Android install fails right after boot** — wait a few seconds for the package manager to settle, then retry.
+- **iOS actions on Linux/Windows** — iOS device control is macOS-only; Android works everywhere.
+- **Network inspector unavailable** — needs React Native 0.83+ and a connected app; check `rnctl` → Logs → Network.
+
+## Known limitations
+
+MMKV and SecureStore are not supported; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Expo project detection is not implemented. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 
 ## Development
 
-See [AGENTS.md](./AGENTS.md) for architecture and conventions and the [product blueprint](./rnctl-product-blueprint.md) for the roadmap. Verify changes with `pnpm typecheck`, `pnpm build` and `pnpm test`.
+Architecture and conventions live in [AGENTS.md](./AGENTS.md). Verify changes with `pnpm typecheck`, `pnpm build` and `pnpm test`.

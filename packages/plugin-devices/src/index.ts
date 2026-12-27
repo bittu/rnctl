@@ -235,7 +235,8 @@ export default definePlugin({
           if (result.ok) emitDeviceChange('device:shutdown', id, resolved);
           return result;
         }
-        return run('adb', ['-s', id, 'shell', 'wipe', 'data', 'cache', 'sdcard']);
+        // Modern Android has no `wipe` shell command and no safe adb-only factory reset.
+        return { ok: false, message: 'Android factory wipe is not supported over adb; recreate the AVD or use the emulator Device Manager' };
       },
     });
 

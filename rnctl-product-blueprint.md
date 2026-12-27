@@ -264,3 +264,44 @@ export default definePlugin({
     * Discovers local Maestro `.yaml` flows and runs them against booted simulators with inline pass/fail screenshots.
 12. **`@rnctl/plugin-scaffolder` (Plugin Generator & Registry)**
     * Provides `rnctl plugin create` to generate ready-to-publish `rnctl-plugin-*` templates with built-in mock daemon testing utilities.
+
+---
+
+## 7. Production Readiness — Remaining Work
+
+Status as of the 0.3.x real-device validation pass (iOS simulator + Android emulator, RN 0.89 app). Core loop is validated on both platforms; the items below are what still stands between this and a general-audience production release.
+
+### 7.1 Documentation & onboarding
+- [x] End-user README with prerequisites, capability matrix and troubleshooting (this release).
+- [ ] Keep README in sync as capabilities change (platform matrix, RN version floor).
+- [ ] Add a `docs/` troubleshooting page (adb/simctl permission errors, emulator flakiness, Metro port conflicts).
+
+### 7.2 Runtime & platform
+- [x] Node engine floor lowered to `>=24.0.0` (verified on 24.24.0; `node:sqlite` unflagged since 23.4.0). CI and `.nvmrc` pin 24.24.0.
+- [ ] Decide and document the supported Node line (24 LTS tested; 22 untested).
+- [ ] Expo project detection (currently Metro CLI is assumed; Expo users get wrong defaults).
+
+### 7.3 Feature gaps (implement or document as unsupported)
+- [ ] MMKV read/write (needs a binary parser + app-provided encryption key).
+- [ ] SecureStore / Keychain access.
+- [ ] iOS FPS sampling (Android `gfxinfo` only today).
+- [ ] Native crash symbolication for real `.ips`/tombstone artifacts (needs `adb root` / `ndk-stack`).
+- [ ] GPS routes (fixed coordinates only; needs newer `simctl` flags).
+- [ ] Android mock push (needs root / FCM credentials).
+- [ ] Android factory wipe (no safe adb-only reset exists; users recreate the AVD instead).
+- [ ] `metro.devMenu` on iOS (no CLI trigger exists; reported honestly as unsupported).
+- [ ] `rnctl up` when another daemon already holds Metro port 8081 (port-conflict handling).
+- [ ] WebSocket frame inspection (blocked by RN 0.83's CDP Network domain).
+
+### 7.4 E2E
+- [ ] Resolve RN-node selector interop: maestro-runner's DeviceLab and uiautomator2 drivers cannot match RN text/testID nodes on RN 0.89 bridgeless (flows run and report correctly; assertions fail). Needs runner support or a testID-based flow strategy.
+- [ ] Detox generated-config wiring (fixed `e2e/config.json` path only).
+
+### 7.5 Release engineering
+- [ ] Automated publish/release workflow (today: manual `npm publish` with 2FA).
+- [ ] npm trusted publishing to remove manual OTP steps.
+- [ ] Real-device CI job (codify the manual iOS+Android validation matrix; today validation is manual on one Mac).
+
+### 7.6 Testing
+- [ ] In-repo interactive UI tests for web/TUI (currently verified via headless render + ad-hoc CDP).
+- [ ] Codified real-device test harness so the Phase A/B matrix is repeatable in CI.

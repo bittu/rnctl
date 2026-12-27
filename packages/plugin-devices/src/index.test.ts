@@ -81,8 +81,7 @@ describe('device actions', () => {
     expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
 
     expect(await rpcs.get('devices.erase')!.handler({ id: 'emulator-5554', platform: 'android' }))
-      .toMatchObject({ ok: true });
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'wipe', 'data', 'cache', 'sdcard']);
+      .toMatchObject({ ok: false, message: expect.stringContaining('not supported') });
 
     const sdk = mkdtempSync(join(tmpdir(), 'rnctl-sdk-'));
     mkdirSync(join(sdk, 'system-images', 'android-35', 'google_apis', 'x86_64'), { recursive: true });
