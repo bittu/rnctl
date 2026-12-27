@@ -119,13 +119,20 @@ export default definePlugin({
       },
     });
 
-    // shortcut: the dev menu needs interactive Metro stdin or a device gesture; no CDP equivalent.
+    // shortcut: iOS simulators expose no CLI dev-menu trigger; Android uses the MENU keyevent.
     ctx.registerRpc('metro.devMenu', {
-      inputSchema: z.object({}),
-      handler: async () => {
+      inputSchema: z.object({
+        device: z.string(),
+        platform: z.enum(['ios', 'android']),
+      }),
+      handler: async ({ device, platform }) => {
+        if (platform === 'ios') {
+          return { sent: false, message: 'iOS simulator has no CLI dev-menu trigger; use the simulator menu or shake' };
+        }
         try {
-          await ctx.processes.write(PROCESS_ID, 'd');
-          return { sent: true, message: 'Dev menu key sent to Metro' };
+          const result = await ctx.processes.exec('adb', ['-s', device, 'shell', 'input', 'keyevent', '82']);
+          const message = (result.stderr || result.stdout).trim().split('\n')[0] ?? 'ok';
+          return { sent: result.exitCode === 0, message: message.slice(0, 160) || 'Dev menu key sent' };
         } catch (error) {
           ctx.logger.debug(`Dev menu skipped: ${String(error)}`);
           return { sent: false, message: String(error) };

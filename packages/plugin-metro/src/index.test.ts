@@ -23,15 +23,16 @@ function setup() {
   const spawn = vi.fn(async () => ({ id: 'metro', pid: 1234 }));
   const stop = vi.fn(async () => {});
   const write = vi.fn(async () => {});
+  const exec = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
   const emit = vi.fn(async () => {});
   const ctx = {
     bus: { on: vi.fn(), off: vi.fn(), emit, onAny: vi.fn() },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-    processes: { spawn, exec: vi.fn(), stop, write, isRunning: vi.fn() },
+    processes: { spawn, exec, stop, write, isRunning: vi.fn() },
     registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
     registerCommand: vi.fn(),
   } as unknown as PluginContext;
-  return { ctx, rpcs, spawn, stop, write, emit };
+  return { ctx, rpcs, spawn, stop, write, exec, emit };
 }
 
 describe('plugin-metro', () => {
@@ -91,12 +92,20 @@ describe('plugin-metro', () => {
     }
   });
 
-  it('sends reload and dev-menu keys to Metro stdin', async () => {
-    const { ctx, rpcs, write } = setup();
+  it('opens the Android dev menu with a MENU keyevent', async () => {
+    const { ctx, rpcs, exec } = setup();
     await plugin.setup(ctx);
+    const result = await rpcs.get('metro.devMenu')!.handler({ device: 'emulator-5554', platform: 'android' });
+    expect(result).toEqual({ sent: true, message: 'Dev menu key sent' });
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'input', 'keyevent', '82']);
+  });
 
-    expect(await rpcs.get('metro.devMenu')!.handler({})).toEqual({ sent: true, message: 'Dev menu key sent to Metro' });
-    expect(write).toHaveBeenCalledWith('metro', 'd');
+  it('reports the iOS dev menu as unsupported', async () => {
+    const { ctx, rpcs } = setup();
+    await plugin.setup(ctx);
+    const result = await rpcs.get('metro.devMenu')!.handler({ device: 'IOS-1', platform: 'ios' }) as { sent: boolean; message: string };
+    expect(result.sent).toBe(false);
+    expect(result.message).toContain('no CLI dev-menu trigger');
   });
 
   it('reloads through the CDP inspector when a debug target is connected', async () => {

@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { definePlugin, z, type PluginContext, type ProcessExit, type ProcessOutput } from '@rnctl/sdk';
 
-export type Framework = 'maestro' | 'detox';
+export type Framework = 'maestro' | 'maestro-runner' | 'detox';
 
 export interface E2eFlow {
   id: string;
@@ -30,6 +30,7 @@ export interface E2eRun {
 
 const ROOTS: Record<Framework, string[]> = {
   maestro: ['.maestro', 'e2e', 'flows', 'maestro'],
+  'maestro-runner': ['.maestro', 'e2e', 'flows', 'maestro'],
   detox: ['e2e'],
 };
 
@@ -46,8 +47,8 @@ export function discoverFlows(cwd: string, framework: Framework): E2eFlow[] {
       continue;
     }
     for (const entry of entries) {
-      if (framework === 'maestro' && !/\.ya?ml$/.test(entry)) continue;
-      if (framework === 'maestro' && /(^|\/)(config\.ya?ml|subflows\/)/.test(entry)) continue;
+      if ((framework === 'maestro' || framework === 'maestro-runner') && !/\.ya?ml$/.test(entry)) continue;
+      if ((framework === 'maestro' || framework === 'maestro-runner') && /(^|\/)(config\.ya?ml|subflows\/)/.test(entry)) continue;
       if (framework === 'detox' && !/\.(test|e2e|spec)\.[jt]sx?$/.test(entry)) continue;
       const path = join(dir, entry);
       flows.push({
@@ -68,6 +69,10 @@ export function maestroArgs(flow: string, device: string, artifactsDir: string):
     '--format', 'junit', '--output', join(artifactsDir, 'report.xml'),
     flow,
   ];
+}
+
+export function maestroRunnerArgs(flow: string, platform: 'ios' | 'android'): string[] {
+  return ['--platform', platform, 'test', flow];
 }
 
 export function detoxArgs(flow: string, configuration: string, artifactsDir: string): string[] {
@@ -139,6 +144,19 @@ export default definePlugin({
             installHint: 'curl -fsSL https://get.maestro.mobile.dev | bash (Java 17+)',
           });
         }
+        const runnerLocal = join(dir, 'node_modules', '.bin', 'maestro-runner');
+        let runnerVersion: string | undefined;
+        try {
+          const result = await ctx.processes.exec('maestro-runner', ['--version']);
+          runnerVersion = (result.stdout || result.stderr).trim().split('\n')[0];
+        } catch { /* not on PATH */ }
+        const runnerAvailable = Boolean(runnerVersion) || existsSync(runnerLocal);
+        frameworks.push({
+          id: 'maestro-runner', available: runnerAvailable,
+          version: runnerVersion,
+          reason: runnerAvailable ? undefined : 'maestro-runner not installed',
+          installHint: 'npm install --save-dev maestro-runner',
+        });
         const detoxAvailable = existsSync(join(dir, 'node_modules', '.bin', 'detox'));
         frameworks.push({
           id: 'detox', available: detoxAvailable,
@@ -152,7 +170,7 @@ export default definePlugin({
     ctx.registerRpc('e2e.flows', {
       inputSchema: z.object({
         cwd: z.string().optional(),
-        framework: z.enum(['maestro', 'detox']),
+        framework: z.enum(['maestro', 'maestro-runner', 'detox']),
       }),
       handler: async ({ cwd, framework }) => ({
         flows: discoverFlows(cwd ?? process.cwd(), framework),
@@ -163,7 +181,7 @@ export default definePlugin({
     ctx.registerRpc('e2e.run', {
       inputSchema: z.object({
         cwd: z.string().optional(),
-        framework: z.enum(['maestro', 'detox']),
+        framework: z.enum(['maestro', 'maestro-runner', 'detox']),
         flow: z.string(),
         device: z.string(),
         platform: z.enum(['ios', 'android']),
@@ -182,9 +200,12 @@ export default definePlugin({
         };
         runs.set(runId, run);
 
+        const runnerBin = join(process.cwd(), 'node_modules', '.bin', 'maestro-runner');
         const spawned = framework === 'maestro'
           ? { executable: 'maestro', args: maestroArgs(flow, device, artifactsDir) }
-          : { executable: 'npx', args: detoxArgs(flow, configuration, artifactsDir) };
+          : framework === 'maestro-runner'
+            ? { executable: existsSync(runnerBin) ? runnerBin : 'maestro-runner', args: maestroRunnerArgs(flow, platform) }
+            : { executable: 'npx', args: detoxArgs(flow, configuration, artifactsDir) };
 
         try {
           await ctx.processes.spawn(processId, spawned.executable, spawned.args, { cwd });

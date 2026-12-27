@@ -5,7 +5,7 @@ import { Btn, Empty, KV, Panel, reasonText } from '../ui';
 interface Result { ok: boolean; message: string }
 
 export default function MetroSection(): ReactNode {
-  const { client, notify, metro, setMetro, project, refreshProject } = useDashboard();
+  const { client, notify, metro, setMetro, project, refreshProject, devices } = useDashboard();
   const [resetCache, setResetCache] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [busy, setBusy] = useState(false);
@@ -55,7 +55,11 @@ export default function MetroSection(): ReactNode {
               setMetro({ status: 'running', pid: typeof outcome.pid === 'number' ? outcome.pid : undefined });
             })}>Restart</Btn>
             <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload</Btn>
-            <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
+            <Btn disabled={busy || devices.length === 0} title={devices.length === 0 ? 'No device booted' : undefined}
+              onClick={() => {
+                const target = devices[0]!;
+                void invoke('metro.devMenu', { device: target.id, platform: target.platform }, 'Dev menu');
+              }}>Dev menu</Btn>
           </div>
           <label className="mt-4 flex items-center gap-2 text-xs text-muted">
             <input type="checkbox" checked={resetCache} onChange={(event) => setResetCache(event.target.checked)}

@@ -171,7 +171,7 @@ export interface TweakResetEvent {
   kind: string;
 }
 
-export type FrameworkId = 'maestro' | 'detox';
+export type FrameworkId = 'maestro' | 'maestro-runner' | 'detox';
 
 export interface FrameworkInfo {
   id: FrameworkId;

@@ -94,11 +94,11 @@ interface TweakDevice { id: string; platform: Platform; state?: string; booted?:
 interface TweakResult { id: string; platform: Platform; ok: boolean; message: string; status: 'applied' | 'unavailable' | 'error' }
 interface TweakHistoryItem { label: string; result: TweakResult }
 type TweakAction = 'location' | 'dark' | 'light' | 'statusBar' | 'network' | 'battery' | 'push' | 'airplaneOn' | 'airplaneOff' | 'reset';
-interface E2eFramework { id: 'maestro' | 'detox'; available: boolean; version?: string; reason?: string; installHint?: string }
-interface E2eFlow { id: string; path: string; name: string; framework: 'maestro' | 'detox' }
+interface E2eFramework { id: 'maestro' | 'maestro-runner' | 'detox'; available: boolean; version?: string; reason?: string; installHint?: string }
+interface E2eFlow { id: string; path: string; name: string; framework: 'maestro' | 'maestro-runner' | 'detox' }
 interface E2eRun {
   runId: string;
-  framework: 'maestro' | 'detox';
+  framework: 'maestro' | 'maestro-runner' | 'detox';
   flow: string;
   device: string;
   platform: Platform;
@@ -987,7 +987,7 @@ function TweaksScreen({ devices, selectedId, history, event, listWidth, actionWi
 
 function E2eScreen({ frameworks, framework, flows, searchedDirs, devices, flowId, deviceId, platform, configuration, runs, selectedRunId, compact, onFramework, onFlow, onDevice, onPlatform, onConfigure, onRun, onSelectRun, onCancel }: {
   frameworks: E2eFramework[] | undefined;
-  framework: 'maestro' | 'detox';
+  framework: 'maestro' | 'maestro-runner' | 'detox';
   flows: E2eFlow[] | undefined;
   searchedDirs: string[];
   devices: DeviceInfo[];
@@ -998,7 +998,7 @@ function E2eScreen({ frameworks, framework, flows, searchedDirs, devices, flowId
   runs: E2eRun[];
   selectedRunId: string | null;
   compact: boolean;
-  onFramework: (framework: 'maestro' | 'detox') => void;
+  onFramework: (framework: 'maestro' | 'maestro-runner' | 'detox') => void;
   onFlow: (id: string) => void;
   onDevice: (id: string) => void;
   onPlatform: (platform: Platform) => void;
@@ -1012,6 +1012,7 @@ function E2eScreen({ frameworks, framework, flows, searchedDirs, devices, flowId
   const visibleDevices = booted.filter((device) => device.platform === platform);
   const info = frameworks?.find((candidate) => candidate.id === framework);
   const maestro = frameworks?.find((candidate) => candidate.id === 'maestro');
+  const runner = frameworks?.find((candidate) => candidate.id === 'maestro-runner');
   const detox = frameworks?.find((candidate) => candidate.id === 'detox');
   const flow = flows?.find((candidate) => candidate.id === flowId) ?? flows?.[0];
   const device = visibleDevices.find((candidate) => candidate.id === deviceId) ?? visibleDevices[0];
@@ -1094,6 +1095,7 @@ function E2eScreen({ frameworks, framework, flows, searchedDirs, devices, flowId
         'box',
         { flexDirection: 'row', gap: 1, flexShrink: 0 },
         chip('maestro', `${framework === 'maestro' ? '▸ ' : ''}m Maestro${maestro?.available && maestro.version ? ` ${oneLine(maestro.version, 10)}` : ''}`, framework === 'maestro', maestro?.available === false ? 'muted' : 'accent', () => onFramework('maestro')),
+        chip('maestro-runner', `${framework === 'maestro-runner' ? '▸ ' : ''}r Runner${runner?.available && runner.version ? ` ${oneLine(runner.version, 10)}` : ''}`, framework === 'maestro-runner', runner?.available === false ? 'muted' : 'accent', () => onFramework('maestro-runner')),
         chip('detox', `${framework === 'detox' ? '▸ ' : ''}t Detox${detox?.available && detox.version ? ` ${oneLine(detox.version, 10)}` : ''}`, framework === 'detox', detox?.available === false ? 'muted' : 'accent', () => onFramework('detox')),
       ),
       frameworks === undefined
@@ -1302,7 +1304,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [tweakEvent, setTweakEvent] = useState<string | null>(null);
   const [lastTweakAction, setLastTweakAction] = useState<TweakAction | null>(null);
   const [e2eFrameworks, setE2eFrameworks] = useState<E2eFramework[] | undefined>(undefined);
-  const [e2eFramework, setE2eFramework] = useState<'maestro' | 'detox'>('maestro');
+  const [e2eFramework, setE2eFramework] = useState<'maestro' | 'maestro-runner' | 'detox'>('maestro');
   const [e2eFlows, setE2eFlows] = useState<E2eFlow[] | undefined>(undefined);
   const [e2eSearchedDirs, setE2eSearchedDirs] = useState<string[]>([]);
   const [e2eFlowId, setE2eFlowId] = useState<string | null>(null);
@@ -1391,7 +1393,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  const refreshE2eFlows = (framework: 'maestro' | 'detox'): void => {
+  const refreshE2eFlows = (framework: 'maestro' | 'maestro-runner' | 'detox'): void => {
     void client.call<{ flows: E2eFlow[]; searchedDirs: string[] }>('e2e.flows', { framework, cwd: process.cwd() })
       .then((result) => {
         if (!mounted.current) return;
@@ -1947,7 +1949,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       client.on<{ id: string; kind: string }>('tweak:reset', (event) => {
         if (live) setTweakEvent(`reset ${event.kind}`);
       }),
-      client.on<{ runId: string; framework: 'maestro' | 'detox'; flow: string; device: string }>('e2e:run-started', (event) => {
+      client.on<{ runId: string; framework: 'maestro' | 'maestro-runner' | 'detox'; flow: string; device: string }>('e2e:run-started', (event) => {
         if (!live) return;
         setE2eSelectedRunId(event.runId);
         refreshE2eStatus();
@@ -2321,7 +2323,11 @@ function Dashboard({ client }: { client: RpcClient }) {
         if (ids[next]) setE2eFlowId(ids[next]!);
         return;
       }
-      if (name === 'm' || name === 't') { key.preventDefault(); setE2eFramework(name === 'm' ? 'maestro' : 'detox'); return; }
+      if (name === 'm' || name === 't' || name === 'r') {
+        key.preventDefault();
+        setE2eFramework(name === 'm' ? 'maestro' : name === 't' ? 'detox' : 'maestro-runner');
+        return;
+      }
       if (name === 'o') { key.preventDefault(); chooseE2ePlatform(e2ePlatform === 'ios' ? 'android' : 'ios'); return; }
       if (name === 'd') {
         key.preventDefault();
@@ -2447,7 +2453,7 @@ function Dashboard({ client }: { client: RpcClient }) {
     const target = selectedDevice ? selectedDevice.name : 'no device selected';
     switch (name) {
       case 'r': invoke('metro.reload', {}, `JS reload → ${target}`); break;
-      case 'd': invoke('metro.devMenu', {}, `Dev menu → ${target}`); break;
+      case 'd': invoke('metro.devMenu', selectedDevice ? { device: selectedDevice.id, platform: selectedDevice.platform } : {}, `Dev menu → ${target}`); break;
       case 's': invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })); break;
       case 't': invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })); break;
       case 'x': invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })); break;
@@ -2496,7 +2502,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onStop: () => invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })),
         onRestart: () => invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })),
         onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
-        onMenu: () => invoke('metro.devMenu', {}, `Dev menu → ${target}`),
+        onMenu: () => invoke('metro.devMenu', selectedDevice ? { device: selectedDevice.id, platform: selectedDevice.platform } : {}, `Dev menu → ${target}`),
       });
       break;
     case 'environment':
@@ -2625,7 +2631,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           onCreate: () => startPrompt('deviceCreatePlatform'),
           onSelectCreatePlatform: (platform: Platform) => { setCreatePlatform(platform); setPromptValue(platform === 'ios' ? 'iOS' : 'Android'); },
           onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
-          onMenu: () => invoke('metro.devMenu', {}, `Dev menu → ${target}`),
+          onMenu: () => invoke('metro.devMenu', selectedDevice ? { device: selectedDevice.id, platform: selectedDevice.platform } : {}, `Dev menu → ${target}`),
           onStart: () => invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })),
           onStop: () => invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })),
         }),
@@ -2709,7 +2715,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           : active === 'broadcast'
             ? 'Broadcast: r reload · k shake · d link · t dark'
             : active === 'e2e'
-            ? 'E2E: m/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
+            ? 'E2E: m/r/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
             : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
         fg: C.muted,
         dim: true,
