@@ -92,9 +92,10 @@ export default definePlugin({
           if (platform === 'ios' && process.platform !== 'darwin') {
             return { started: false, message: 'run-ios requires macOS' };
           }
-          const args = ['react-native', command];
-          if (device) args.push('--device', device);
-          if (variant) args.push('--variant', variant);
+          // run-ios targets simulators with --udid; --device is for physical devices only.
+          const args = platform === 'ios'
+            ? ['react-native', command, ...(device ? ['--udid', device] : []), ...(variant ? ['--scheme', variant] : [])]
+            : ['react-native', command, ...(device ? ['--device', device] : []), ...(variant ? ['--variant', variant] : [])];
           try {
             const handle = await ctx.processes.spawn(`build:${platform}:${Date.now()}`, 'npx', args, { cwd });
             emit(`metro:build-started`, { platform, device, pid: handle.pid });

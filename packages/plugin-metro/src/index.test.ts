@@ -64,6 +64,19 @@ describe('plugin-metro', () => {
     expect(spawn).toHaveBeenCalledWith('metro', 'npx', ['react-native', 'start', '--reset-cache'], { cwd: '/app' });
   });
 
+  it('targets iOS simulators with --udid', async () => {
+    const { ctx, rpcs, spawn } = setup();
+    await plugin.setup(ctx);
+    const result = await rpcs.get('metro.runIos')!.handler({ device: 'IOS-UDID', cwd: '/app' }) as { started: boolean };
+    expect(result.started).toBe(true);
+    expect(spawn).toHaveBeenCalledWith(
+      expect.stringContaining('build:ios:'),
+      'npx',
+      ['react-native', 'run-ios', '--udid', 'IOS-UDID'],
+      { cwd: '/app' },
+    );
+  });
+
   it('builds and launches on a targeted Android device', async () => {
     const { ctx, rpcs, spawn } = setup();
     await plugin.setup(ctx);
