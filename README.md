@@ -54,6 +54,7 @@ rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 | Erase (factory reset) | ✅ | ❌ recreate the AVD instead |
 | Install & run app, screenshot, `adb reverse` | ✅ / ✅ / ✅ / — | ✅ / ✅ / ✅ / ✅ |
 | Metro start/stop/restart/reload | ✅ | ✅ |
+| Expo projects (`expo start`) | ✅ | ✅ |
 | Dev menu | ⚠️ no CLI trigger | ✅ (MENU keyevent) |
 | Build & launch (`run-ios` / `run-android`) | ✅ | ✅ |
 | Unified logs + live tail (level/regex/PID) | ✅ | ✅ |
@@ -80,14 +81,14 @@ Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discove
 ## Troubleshooting
 
 - **"No rnctl daemon found"** — start one first (`rnctl` or `rnctl web`); commands talk to a local daemon.
-- **Metro port 8081 in use** — another Metro/daemon holds it; stop it or run `rnctl up` from a clean state.
+- **Metro port 8081 in use** — rnctl refuses to spawn a duplicate and tells you Metro is already running; stop the other instance or reuse its dashboard.
 - **Android install fails right after boot** — wait a few seconds for the package manager to settle, then retry.
 - **iOS actions on Linux/Windows** — iOS device control is macOS-only; Android works everywhere.
 - **Network inspector unavailable** — needs React Native 0.83+ and a connected app; check `rnctl` → Logs → Network.
 
 ## Known limitations
 
-MMKV and SecureStore are not supported; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Expo project detection is not implemented. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
+MMKV and SecureStore are not supported; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android factory wipe is unsupported (recreate the AVD). See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 
 ## Development
 

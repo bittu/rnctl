@@ -78,7 +78,8 @@ async function main(): Promise<void> {
     .action(async () => {
       await daemon.start();
       const client = await RpcClient.connect(daemon.port());
-      await client.call('metro.start', { resetCache: false });
+      const start = await client.call<{ started: boolean; message?: string }>('metro.start', { resetCache: false });
+      if (!start.started && start.message) logger.info(start.message);
       try {
         await renderDashboard(client);
       } finally {

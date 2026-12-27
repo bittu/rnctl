@@ -1,8 +1,34 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { definePlugin, z } from '@rnctl/sdk';
 import WebSocket from 'ws';
 
 const PROCESS_ID = 'metro';
 const METRO_PORT = 8081;
+
+/** Expo projects need `expo start`; bare RN projects use `react-native start`. */
+function metroStartArgs(cwd: string | undefined, resetCache: boolean): string[] {
+  let isExpo = false;
+  try {
+    const pkg = JSON.parse(readFileSync(join(cwd ?? process.cwd(), 'package.json'), 'utf8')) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    isExpo = Boolean(pkg.dependencies?.expo ?? pkg.devDependencies?.expo);
+  } catch { /* not a Node project */ }
+  const command = isExpo ? ['expo', 'start'] : ['react-native', 'start'];
+  return [...command, ...(resetCache ? (isExpo ? ['--clear'] : ['--reset-cache']) : [])];
+}
+
+/** True when something is already serving Metro on the default port. */
+async function metroResponding(): Promise<boolean> {
+  try {
+    await fetch(`http://127.0.0.1:${METRO_PORT}/status`, { signal: AbortSignal.timeout(1000) });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** Reloads the connected app through Metro's CDP inspector; stdin keystrokes are ignored in non-interactive Metro. */
 async function reloadViaInspector(): Promise<{ sent: boolean; message: string }> {
@@ -41,7 +67,11 @@ export default definePlugin({
         cwd: z.string().optional(),
       }),
       handler: async ({ resetCache, cwd }) => {
-        const args = ['react-native', 'start', ...(resetCache ? ['--reset-cache'] : [])];
+        // Spawning a second Metro onto a occupied port just produces a doomed child.
+        if (await metroResponding()) {
+          return { started: false, message: `Metro is already running on port ${METRO_PORT}; stop it first or reuse the existing dashboard` };
+        }
+        const args = metroStartArgs(cwd, resetCache);
         try {
           const handle = await ctx.processes.spawn(PROCESS_ID, 'npx', args, { cwd });
           emit('metro:ready', { pid: handle.pid });
@@ -68,7 +98,7 @@ export default definePlugin({
       handler: async ({ resetCache, cwd }) => {
         await ctx.processes.stop(PROCESS_ID);
         emit('metro:stopped', { id: PROCESS_ID });
-        const args = ['react-native', 'start', ...(resetCache ? ['--reset-cache'] : [])];
+        const args = metroStartArgs(cwd, resetCache);
         try {
           const handle = await ctx.processes.spawn(PROCESS_ID, 'npx', args, { cwd });
           emit('metro:ready', { pid: handle.pid });
@@ -152,11 +182,15 @@ export default definePlugin({
           return;
         }
         const resetCache = args.includes('--reset-cache');
+        if (await metroResponding()) {
+          pluginCtx.logger.warn(`Metro is already running on port ${METRO_PORT}; nothing to start.`);
+          return;
+        }
         try {
           const handle = await pluginCtx.processes.spawn(
             PROCESS_ID,
             'npx',
-            ['react-native', 'start', ...(resetCache ? ['--reset-cache'] : [])],
+            metroStartArgs(undefined, resetCache),
           );
           void pluginCtx.bus.emit('metro:ready', { pid: handle.pid });
           pluginCtx.logger.info(`Metro started (pid ${handle.pid ?? 'unknown'}).`);

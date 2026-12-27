@@ -279,7 +279,7 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 ### 7.2 Runtime & platform
 - [x] Node engine floor lowered to `>=24.0.0` (verified on 24.24.0; `node:sqlite` unflagged since 23.4.0). CI and `.nvmrc` pin 24.24.0.
 - [ ] Decide and document the supported Node line (24 LTS tested; 22 untested).
-- [ ] Expo project detection (currently Metro CLI is assumed; Expo users get wrong defaults).
+- [x] Expo project detection (Metro start uses `expo start` when an `expo` dependency is present).
 
 ### 7.3 Feature gaps (implement or document as unsupported)
 - [ ] MMKV read/write (needs a binary parser + app-provided encryption key).
@@ -290,7 +290,7 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 - [ ] Android mock push (needs root / FCM credentials).
 - [ ] Android factory wipe (no safe adb-only reset exists; users recreate the AVD instead).
 - [ ] `metro.devMenu` on iOS (no CLI trigger exists; reported honestly as unsupported).
-- [ ] `rnctl up` when another daemon already holds Metro port 8081 (port-conflict handling).
+- [x] `rnctl up` / `metro.start` port-conflict handling (refuses to spawn a duplicate Metro and reports the existing one).
 - [ ] WebSocket frame inspection (blocked by RN 0.83's CDP Network domain).
 
 ### 7.4 E2E

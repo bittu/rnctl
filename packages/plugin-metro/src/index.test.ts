@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin from './index.js';
@@ -20,6 +23,8 @@ vi.mock('ws', async () => {
 
 function setup() {
   const rpcs = new Map<string, RpcMethod>();
+  // No Metro on the default port by default; individual tests override fetch.
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('ECONNREFUSED'); }));
   const spawn = vi.fn(async () => ({ id: 'metro', pid: 1234 }));
   const stop = vi.fn(async () => {});
   const write = vi.fn(async () => {});
@@ -44,6 +49,26 @@ describe('plugin-metro', () => {
     expect(result).toEqual({ started: true, pid: 1234 });
     expect(emit).toHaveBeenCalledWith('metro:ready', { pid: 1234 });
     expect(spawn).toHaveBeenCalledWith('metro', 'npx', ['react-native', 'start', '--reset-cache'], { cwd: '/app' });
+  });
+
+  it('refuses to spawn a second Metro when the port is taken', async () => {
+    const { ctx, rpcs, spawn } = setup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, text: async () => 'packager-status:running' })));
+    await plugin.setup(ctx);
+    const result = await rpcs.get('metro.start')!.handler({ resetCache: false, cwd: '/app' }) as { started: boolean; message?: string };
+    expect(result.started).toBe(false);
+    expect(result.message).toContain('already running');
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it('uses expo start for Expo projects', async () => {
+    const { ctx, rpcs, spawn } = setup();
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-expo-'));
+    writeFileSync(join(root, 'package.json'), JSON.stringify({ dependencies: { expo: '^58.0.0' } }));
+    await plugin.setup(ctx);
+    await rpcs.get('metro.start')!.handler({ resetCache: true, cwd: root });
+    expect(spawn).toHaveBeenCalledWith('metro', 'npx', ['expo', 'start', '--clear'], { cwd: root });
+    rmSync(root, { recursive: true, force: true });
   });
 
   it('stops Metro via the process gateway', async () => {
