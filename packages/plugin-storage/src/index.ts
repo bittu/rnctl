@@ -54,7 +54,7 @@ function walkFiles(root: string, suffix: string, max = 200): string[] {
   return found;
 }
 
-function sqlEntries(path: string, limit: number): StorageEntry[] {
+export function sqlEntries(path: string, limit: number): StorageEntry[] {
   const scratch = mkdtempSync(join(tmpdir(), 'rnctl-storage-'));
   try {
     const copy = join(scratch, 'store.sqlite');
@@ -67,7 +67,21 @@ function sqlEntries(path: string, limit: number): StorageEntry[] {
           return rows.map((row) => ({ key: String(row.key), value: String(row.value) }));
         } catch { /* try next known table */ }
       }
-      return [];
+      // Generic SQLite stores: surface every user table so arbitrary .db files are readable.
+      const tables = db.prepare(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'",
+      ).all() as Array<{ name: string }>;
+      const entries: StorageEntry[] = [];
+      for (const { name } of tables) {
+        const rows = db.prepare(`SELECT * FROM "${name}" LIMIT ?`).all(limit) as Array<Record<string, unknown>>;
+        for (const row of rows) {
+          const columns = Object.keys(row);
+          entries.push({ key: `${name}.${columns[0] ?? 'row'}`, value: JSON.stringify(row) });
+          if (entries.length >= limit) break;
+        }
+        if (entries.length >= limit) break;
+      }
+      return entries;
     } finally {
       db.close();
     }
@@ -151,7 +165,16 @@ export default definePlugin({
         const device = await firstDevice();
         if (!device) return { sources };
         const { stdout } = await ctx.processes.exec('adb', ['-s', device, 'shell', 'run-as', app, 'ls', '-R', `/data/data/${app}`]);
-        const remote = stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+        // `ls -R` prints directory headers ending in ':' followed by that directory's entries.
+        const remote: string[] = [];
+        let directory = '';
+        for (const raw of stdout.split('\n')) {
+          const line = raw.trim();
+          if (!line) continue;
+          if (line.endsWith(':')) { directory = line.slice(0, -1); continue; }
+          if (line === '.' || line === '..') continue;
+          remote.push(join(directory, line));
+        }
         for (const path of remote) {
           if (path.endsWith('AsyncStorage') || path.endsWith('RKStorage')) {
             sources.push({ id: path, kind: 'asyncstorage-sqlite', path, available: true });
@@ -200,10 +223,16 @@ export default definePlugin({
           const scratch = mkdtempSync(join(tmpdir(), 'rnctl-storage-'));
           try {
             const staged = `/sdcard/rnctl-storage-${Date.now()}`;
-            await ctx.processes.exec('adb', ['-s', device, 'shell', 'run-as', app, 'cp', source, staged]);
+            const copy = await ctx.processes.exec('adb', ['-s', device, 'shell', 'run-as', app, 'cp', source, staged]);
+            if (copy.exitCode !== 0) {
+              return { available: false, reason: (copy.stderr || copy.stdout).trim() || 'run-as cp failed', entries: [] };
+            }
             const local = join(scratch, 'store.sqlite');
-            await ctx.processes.exec('adb', ['-s', device, 'pull', staged, local]);
+            const pulled = await ctx.processes.exec('adb', ['-s', device, 'pull', staged, local]);
             await ctx.processes.exec('adb', ['-s', device, 'shell', 'rm', '-f', staged]);
+            if (pulled.exitCode !== 0 || !existsSync(local)) {
+              return { available: false, reason: (pulled.stderr || pulled.stdout).trim() || 'adb pull failed', entries: [] };
+            }
             return { available: true, entries: sqlEntries(local, limit) };
           } finally {
             rmSync(scratch, { recursive: true, force: true });

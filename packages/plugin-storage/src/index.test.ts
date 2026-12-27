@@ -1,9 +1,10 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { parseAndroidApps, parseIosApps } from './index.js';
+import plugin, { parseAndroidApps, parseIosApps, sqlEntries } from './index.js';
 
 describe('app parsers', () => {
   it('extracts iOS bundle ids and Android packages', () => {
@@ -94,6 +95,67 @@ describe('plugin-storage', () => {
       } finally {
         platformSpy.mockRestore();
       }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('resolves full Android paths from ls -R output and surfaces cp failures', async () => {
+    const rpcs = new Map<string, RpcMethod>();
+    const exec = vi.fn(async (command: string, args?: string[]) => {
+      if (command === 'adb' && args?.[0] === 'devices') {
+        return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      }
+      if (args?.includes('ls')) {
+        return {
+          stdout: [
+            '/data/data/com.example.app:',
+            'databases', 'files',
+            '/data/data/com.example.app/databases:',
+            'probe.db',
+            '',
+          ].join('\n'),
+          stderr: '', exitCode: 0,
+        };
+      }
+      if (args?.includes('cp')) return { stdout: '', stderr: 'run-as: cp failed', exitCode: 1 };
+      return { stdout: '', stderr: '', exitCode: 0 };
+    });
+    const ctx = {
+      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      processes: { spawn: vi.fn(), exec, stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
+      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+      registerCommand: vi.fn(),
+    } as unknown as PluginContext;
+    await plugin.setup(ctx);
+
+    const sources = await rpcs.get('storage.sources')!.handler({ app: 'com.example.app', platform: 'android' }) as {
+      sources: Array<{ kind: string; path: string; available: boolean }>;
+    };
+    expect(sources.sources.map((source) => source.path)).toContain('/data/data/com.example.app/databases/probe.db');
+
+    const read = await rpcs.get('storage.read')!.handler({
+      app: 'com.example.app', platform: 'android',
+      source: '/data/data/com.example.app/databases/probe.db', kind: 'sqlite', limit: 10, terminate: false,
+    }) as { available: boolean; reason?: string };
+    expect(read.available).toBe(false);
+    expect(read.reason).toContain('run-as: cp failed');
+  });
+
+  it('reads arbitrary user tables from a generic SQLite file', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-sqlite-'));
+    try {
+      const path = join(root, 'items.db');
+      const db = new DatabaseSync(path);
+      db.exec('CREATE TABLE items(id INTEGER PRIMARY KEY, name TEXT)');
+      db.exec("INSERT INTO items(name) VALUES('alpha'),('beta')");
+      db.close();
+
+      const entries = sqlEntries(path, 10);
+      expect(entries).toHaveLength(2);
+      expect(entries[0]).toEqual({ key: 'items.id', value: JSON.stringify({ id: 1, name: 'alpha' }) });
+      expect(entries[1]?.key).toBe('items.id');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
