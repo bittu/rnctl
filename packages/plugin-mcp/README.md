@@ -1,6 +1,6 @@
 # @rnctl/plugin-mcp
 
-Local Model Context Protocol server exposing 18 rnctl tools over stdio or Streamable HTTP.
+Local Model Context Protocol server exposing 19 rnctl tools over stdio or Streamable HTTP, including live device screenshots returned as image content.
 
 ```json
 { "mcpServers": { "rnctl": { "type": "stdio", "command": "rnctl", "args": ["mcp"] } } }
