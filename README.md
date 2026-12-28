@@ -53,6 +53,7 @@ rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 | Boot / cold boot / shutdown / create | ✅ | ✅ |
 | Erase (factory reset) | ✅ | ❌ recreate the AVD instead |
 | Install & run app, screenshot, `adb reverse` | ✅ / ✅ / ✅ / — | ✅ / ✅ / ✅ / ✅ |
+| Screen recording + playback | ✅ | ✅ (needs a working emulator encoder) |
 | Metro start/stop/restart/reload | ✅ | ✅ |
 | Expo projects (`expo start`) | ✅ | ✅ |
 | Dev menu | ⚠️ no CLI trigger | ✅ (MENU keyevent) |

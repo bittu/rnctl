@@ -312,7 +312,7 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 
 Guiding principle: **every rnctl capability should work on both iOS and Android wherever the underlying tooling allows**, and the tool should not be macOS-only.
 
-- [ ] **Screen recording + replay** (parity with Radon / lazymobile): `simctl io record` on iOS, `screenrecord` on Android; capture, store, and play back.
+- [x] **Screen recording + replay** (parity with Radon / lazymobile): `simctl io recordVideo` on iOS (validated), `screenrecord` on Android (implemented; needs a working emulator encoder); clips stored under `.rnctl/recordings` and played back in the web dashboard.
 - [ ] **Multi-pane side-by-side logs** with per-level colouring (currently per-source tabs; levels already coloured).
 - [ ] **Storage full CRUD**: auto-detect and list/add/update/delete for AsyncStorage, SQLite and MMKV (MMKV needs a binary parser + app-provided encryption key).
 - [ ] **iOS frame-rate sampling** (parity with Android `gfxinfo`).
