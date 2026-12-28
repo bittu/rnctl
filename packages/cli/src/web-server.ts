@@ -13,12 +13,13 @@ const CONTENT_TYPES: Record<string, string> = {
   '.map': 'application/json',
 };
 
-// E2E screenshots live under the project; only images inside the daemon cwd may be served.
-const IMAGE_TYPES: Record<string, string> = {
+// E2E screenshots and recordings live under the project; only media inside the daemon cwd may be served.
+const MEDIA_TYPES: Record<string, string> = {
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
+  '.mp4': 'video/mp4',
 };
 
 export interface WebServer {
@@ -43,7 +44,7 @@ export async function startWebServer(rpcPort: number): Promise<WebServer> {
         if (pathname === '/api/artifact') {
           const requested = new URL(request.url ?? '/', 'http://localhost').searchParams.get('path') ?? '';
           const resolved = resolve(requested);
-          const contentType = IMAGE_TYPES[extname(resolved).toLowerCase()];
+          const contentType = MEDIA_TYPES[extname(resolved).toLowerCase()];
           if (!resolved.startsWith(process.cwd() + sep) || !contentType) {
             response.writeHead(403);
             response.end('Forbidden');

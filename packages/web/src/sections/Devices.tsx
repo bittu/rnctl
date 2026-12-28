@@ -6,7 +6,7 @@ import { Btn, Empty, Field, KV, Pill, Panel, TONE_CLASS, cut, inputClass, reason
 interface Result { ok: boolean; message: string }
 
 export default function DevicesSection(): ReactNode {
-  const { client, devices, deviceFilter, setDeviceFilter, refreshDevices, notify, metro } = useDashboard();
+  const { client, devices, deviceFilter, setDeviceFilter, refreshDevices, notify, metro, recordings } = useDashboard();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [path, setPath] = useState('');
   const [app, setApp] = useState('');
@@ -15,6 +15,7 @@ export default function DevicesSection(): ReactNode {
   const [eraseArmed, setEraseArmed] = useState(false);
   const [eraseText, setEraseText] = useState('');
   const [port, setPort] = useState('8081');
+  const [recordSec, setRecordSec] = useState('10');
   const [createPlatform, setCreatePlatform] = useState<Platform>('ios');
   const [createName, setCreateName] = useState('');
   const [createType, setCreateType] = useState('');
@@ -222,6 +223,17 @@ export default function DevicesSection(): ReactNode {
                     </Btn>
                   </div>
                 </Field>
+                <Field label="Record screen" hint="Bounded clip saved under .rnctl/recordings">
+                  <div className="flex gap-2">
+                    <input className={inputClass} type="number" min={1} max={180} value={recordSec}
+                      aria-label="Recording seconds"
+                      onChange={(event) => setRecordSec(event.target.value)} />
+                    <Btn disabled={busy}
+                      onClick={() => void invoke('devices.record', { id: selected.id, platform: selected.platform, durationSec: Number(recordSec) }, `Record ${recordSec}s`)}>
+                      Record
+                    </Btn>
+                  </div>
+                </Field>
               </div>
             </>
           )}
@@ -249,15 +261,30 @@ export default function DevicesSection(): ReactNode {
               <input className={inputClass} value={createName} placeholder="My device"
                 onChange={(event) => setCreateName(event.target.value)} />
             </Field>
-            <Field label="Device type" hint="Optional · defaults to iPhone-16 (iOS) or pixel_8 (Android)">
+            <Field label="Device type" hint="Optional · iOS defaults to a runtime-supported model">
               <input className={inputClass} value={createType} placeholder="optional"
                 onChange={(event) => setCreateType(event.target.value)} />
             </Field>
-            <Field label="Runtime" hint="Optional · iOS only, defaults to iOS-18-0">
+            <Field label="Runtime" hint="Optional · iOS only, defaults to the latest available">
               <input className={inputClass} value={createRuntime} placeholder="optional"
                 onChange={(event) => setCreateRuntime(event.target.value)} />
             </Field>
             <Btn solid disabled={busy || !createName.trim()} onClick={() => void doCreate()}>Create device</Btn>
+          </div>
+
+          <div className="mt-6 space-y-3 border-t border-line pt-4">
+            <h4 className="font-display text-sm font-semibold text-inktext">Recordings</h4>
+            {recordings.length === 0 ? (
+              <p className="text-xs text-muted">No recordings yet.</p>
+            ) : recordings.map((recording) => (
+              <div key={recording.path} className="space-y-1">
+                <video src={`/api/artifact?path=${encodeURIComponent(recording.path)}`} controls
+                  className="w-full rounded border border-line bg-ink" />
+                <p className="break-all font-mono text-[10px] text-muted">
+                  {recording.platform} · {new Date(recording.at).toLocaleTimeString()} · {recording.path}
+                </p>
+              </div>
+            ))}
           </div>
         </aside>
       </div>

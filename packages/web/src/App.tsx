@@ -48,6 +48,7 @@ interface DashboardContextValue {
   fpsSamples: FpsSample[];
   metro: MetroState;
   setMetro: (metro: MetroState) => void;
+  recordings: Array<{ platform: 'ios' | 'android'; path: string; at: number }>;
   open: (screen: ScreenId) => void;
 }
 
@@ -110,6 +111,13 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
   const [fpsSamples, setFpsSamples] = useState<FpsSample[]>([]);
   const [metro, setMetro] = useState<MetroState>({ status: 'unknown' });
+  const [recordings, setRecordings] = useState<Array<{ platform: 'ios' | 'android'; path: string; at: number }>>([]);
+
+  const refreshRecordings = useCallback(() => {
+    void client.call<{ recordings: Array<{ platform: 'ios' | 'android'; path: string; at: number }> }>('devices.recordings')
+      .then((result) => setRecordings(result.recordings))
+      .catch(() => undefined);
+  }, [client]);
 
   const notify = useCallback((text: string, tone: Tone = 'muted') => {
     setToast({ text, tone });
@@ -159,12 +167,13 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
       }),
       client.on('metro:ready', () => setMetro({ status: 'running' })),
       client.on('metro:stopped', () => setMetro({ status: 'stopped' })),
+      client.on('device:recording', refreshRecordings),
     ];
     return () => {
       for (const off of offs) off();
       if (toastTimer.current) clearTimeout(toastTimer.current);
     };
-  }, [client, notify, refreshDevices, refreshProject]);
+  }, [client, notify, refreshDevices, refreshProject, refreshRecordings]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -180,7 +189,7 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
 
   const context: DashboardContextValue = {
     client, notify, devices, refreshDevices, deviceFilter, setDeviceFilter, project, refreshProject,
-    entries, clearEntries: () => setEntries([]), networkEntries, fpsSamples, metro, setMetro, open,
+    entries, clearEntries: () => setEntries([]), networkEntries, fpsSamples, metro, setMetro, recordings, open,
   };
 
   const iosCount = devices.filter((device) => device.platform === 'ios').length;

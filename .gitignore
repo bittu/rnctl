@@ -161,3 +161,6 @@ vite.config.ts.timestamp-*
 
 # macOS noise
 .DS_Store
+
+# device recordings
+.rnctl/recordings/
