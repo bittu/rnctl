@@ -3,16 +3,24 @@ import type { LogEntry, LogLevel, LogSource, NetworkEntry, NetworkStatus } from 
 import { useDashboard } from '../App';
 import { Btn, Empty, JsonTree, Panel, TONE_CLASS, clock, cut, reasonText, redactEntry, redactHeaders, toCurl } from '../ui';
 
-interface Tab { key: string; label: string; sourceId?: string; sessionId?: string }
+interface Pane {
+  key: string;
+  label: string;
+  sourceId: 'all' | 'metro' | 'console' | 'android' | 'ios';
+  sessionId?: string;
+  level: LogLevel | '';
+  regex: string;
+}
 
 const LEVEL_CLASS: Record<LogLevel, string> = {
   debug: 'text-muted', info: 'text-accent', warn: 'text-warn', error: 'text-bad',
 };
+const LEVEL_ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
 
-function matchesSession(entry: LogEntry, tab: Tab): boolean {
-  if (tab.sourceId === 'metro' || tab.sourceId === 'console') return entry.source === 'metro';
-  if (tab.sourceId === 'android') return entry.source === `logcat:${tab.sessionId}`;
-  if (tab.sourceId === 'ios') return entry.source === `simlog:${tab.sessionId}`;
+function matchesSession(entry: LogEntry, pane: Pane): boolean {
+  if (pane.sourceId === 'metro' || pane.sourceId === 'console') return entry.source === 'metro';
+  if (pane.sourceId === 'android') return entry.source === `logcat:${pane.sessionId}`;
+  if (pane.sourceId === 'ios') return entry.source === `simlog:${pane.sessionId}`;
   return false;
 }
 
@@ -24,8 +32,8 @@ function mergeById(...groups: LogEntry[][]): LogEntry[] {
 export default function LogsSection(): ReactNode {
   const { client, notify, entries, clearEntries, networkEntries } = useDashboard();
   const [sources, setSources] = useState<LogSource[]>([]);
-  const [tabs, setTabs] = useState<Tab[]>([{ key: 'all', label: 'All' }]);
-  const [activeTab, setActiveTab] = useState('all');
+  const [panes, setPanes] = useState<Pane[]>([{ key: 'all', label: 'All', sourceId: 'all', level: '', regex: '' }]);
+  const [view, setView] = useState<'logs' | 'network'>('logs');
   const [history, setHistory] = useState<Record<string, LogEntry[]>>({});
   const [networkRows, setNetworkRows] = useState<NetworkEntry[]>([]);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
@@ -44,45 +52,57 @@ export default function LogsSection(): ReactNode {
       .catch((reason: unknown) => notify(`network.list: ${reasonText(reason)}`, 'bad'));
   }, [client, notify]);
 
-  const closeTab = (tab: Tab): void => {
-    if (!tab.sessionId) return;
-    void client.call<{ detached: boolean }>('logs.detach', { sessionId: tab.sessionId })
-      .then((result) => notify(result.detached ? `Detached ${tab.label}` : 'Session was already detached', result.detached ? 'good' : 'warn'))
-      .catch((reason: unknown) => notify(`logs.detach: ${reasonText(reason)}`, 'bad'));
-    setTabs((current) => current.filter((item) => item.key !== tab.key));
-    setActiveTab((current) => current === tab.key ? 'all' : current);
+  const closePane = (pane: Pane): void => {
+    if (pane.sessionId) {
+      void client.call<{ detached: boolean }>('logs.detach', { sessionId: pane.sessionId })
+        .then((result) => notify(result.detached ? `Detached ${pane.label}` : 'Session was already detached', result.detached ? 'good' : 'warn'))
+        .catch((reason: unknown) => notify(`logs.detach: ${reasonText(reason)}`, 'bad'));
+    }
+    setPanes((current) => current.filter((item) => item.key !== pane.key));
   };
 
   const openSource = (source: LogSource): void => {
     if (source.id === 'network') {
-      setActiveTab('network');
+      setView('network');
       return;
     }
     if (!source.available) {
       notify(source.reason ?? `${source.label} is not available`, 'warn');
-      setActiveTab('network');
       return;
     }
     void client.call<{ sessionId: string; started: boolean; message: string }>('logs.attach', { source: source.id })
       .then((result) => {
         notify(result.message, result.started ? 'good' : 'warn');
         if (!result.started || !result.sessionId) return;
-        const tab: Tab = { key: result.sessionId, label: source.label, sourceId: source.id, sessionId: result.sessionId };
-        setTabs((current) => [...current, tab]);
-        setActiveTab(tab.key);
+        setPanes((current) => [...current, {
+          key: result.sessionId, label: source.label, sourceId: source.id as Pane['sourceId'],
+          sessionId: result.sessionId, level: '', regex: '',
+        }]);
+        setView('logs');
         void client.call<{ entries: LogEntry[] }>('logs.list', { sessionId: result.sessionId, limit: 200 })
           .then((list) => setHistory((current) => ({ ...current, [result.sessionId]: list.entries })))
-          .catch(() => { /* live events still populate the tab */ });
+          .catch(() => { /* live events still populate the pane */ });
       })
       .catch((reason: unknown) => notify(`logs.attach: ${reasonText(reason)}`, 'bad'));
   };
 
-  const active = tabs.find((tab) => tab.key === activeTab);
-  const visible = useMemo(() => {
-    if (activeTab === 'network') return [];
-    if (!active || active.key === 'all') return entries.slice(-200);
-    return mergeById(history[active.sessionId ?? ''] ?? [], entries.filter((entry) => matchesSession(entry, active))).slice(-200);
-  }, [activeTab, active, entries, history]);
+  const updatePane = (key: string, patch: Partial<Pane>): void => {
+    setPanes((current) => current.map((pane) => (pane.key === key ? { ...pane, ...patch } : pane)));
+  };
+
+  const paneEntries = (pane: Pane): LogEntry[] => {
+    const base = pane.sourceId === 'all'
+      ? entries
+      : mergeById(history[pane.sessionId ?? ''] ?? [], entries.filter((entry) => matchesSession(entry, pane)));
+    let pattern: RegExp | undefined;
+    if (pane.regex) {
+      try { pattern = new RegExp(pane.regex, 'i'); } catch { pattern = undefined; }
+    }
+    return base
+      .filter((entry) => !pane.level || LEVEL_ORDER[entry.level] >= LEVEL_ORDER[pane.level])
+      .filter((entry) => !pattern || pattern.test(entry.message))
+      .slice(-200);
+  };
 
   const networkList = useMemo(() => {
     const seen = new Set<string>();
@@ -112,22 +132,48 @@ export default function LogsSection(): ReactNode {
       .catch((reason: unknown) => notify(`${method}: ${reasonText(reason)}`, 'bad'));
   };
 
-  const chip = (tab: Tab): ReactNode => (
-    <div key={tab.key} className={`flex items-center rounded ${activeTab === tab.key ? 'bg-raised text-inktext' : 'text-muted'}`}>
-      <button type="button" onClick={() => setActiveTab(tab.key)} className="px-3 py-1.5 font-mono text-xs">
-        {activeTab === tab.key && <span className="mr-1 text-accent">▸</span>}{tab.label}
-      </button>
-      {tab.sessionId && (
-        <button type="button" aria-label={`Detach ${tab.label}`} title="Detach"
-          onClick={() => closeTab(tab)} className="px-2 py-1.5 font-mono text-xs text-muted hover:text-bad">×</button>
-      )}
-    </div>
-  );
+  const paneView = (pane: Pane): ReactNode => {
+    const rows = paneEntries(pane);
+    return (
+      <div key={pane.key} className="flex min-h-0 flex-col overflow-hidden rounded border border-line bg-surface">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1.5">
+          <span className="font-mono text-xs font-semibold text-inktext">{pane.label}</span>
+          <select aria-label={`${pane.label} minimum level`} value={pane.level}
+            onChange={(event) => updatePane(pane.key, { level: event.target.value as Pane['level'] })}
+            className="rounded bg-ink px-1 py-0.5 font-mono text-[10px] text-muted">
+            <option value="">all</option>
+            <option value="debug">debug+</option>
+            <option value="info">info+</option>
+            <option value="warn">warn+</option>
+            <option value="error">error+</option>
+          </select>
+          <input aria-label={`${pane.label} regex filter`} value={pane.regex} placeholder="regex"
+            onChange={(event) => updatePane(pane.key, { regex: event.target.value })}
+            className="min-w-0 flex-1 rounded bg-ink px-2 py-0.5 font-mono text-[10px] text-inktext placeholder:text-muted" />
+          <span className="font-mono text-[10px] text-muted">{rows.length}</span>
+          <button type="button" aria-label={`Close ${pane.label}`} title="Close pane"
+            onClick={() => closePane(pane)} className="px-1 font-mono text-xs text-muted hover:text-bad">×</button>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          {rows.length === 0 ? (
+            <p className="p-2 text-xs text-muted">No matching entries.</p>
+          ) : rows.map((entry) => (
+            <div key={entry.id} className="flex gap-2 border-b border-line/40 px-2 py-0.5 font-mono text-[11px] hover:bg-ink">
+              <span className="shrink-0 text-muted">{clock(entry.timestamp)}</span>
+              <span className={`w-11 shrink-0 uppercase ${LEVEL_CLASS[entry.level]}`}>{cut(entry.level, 5)}</span>
+              <span className="w-24 shrink-0 truncate text-muted">{cut(entry.source, 16)}</span>
+              <span className="min-w-0 break-all text-inktext">{entry.message}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   return (
     <Panel
       title="Live logs"
-      subtitle={`${activeTab === 'network' ? networkList.length : visible.length} entries · ${tabs.length - 1} sessions`}
+      subtitle={view === 'network' ? `${networkList.length} requests` : `${panes.length} pane${panes.length === 1 ? '' : 's'}`}
       right={
         <Btn onClick={() => {
           clearEntries();
@@ -137,10 +183,13 @@ export default function LogsSection(): ReactNode {
       }
     >
       <div className="flex flex-wrap items-center gap-1 border-b border-line pb-3">
-        {tabs.map(chip)}
-        <button type="button" onClick={() => setActiveTab('network')}
-          className={`rounded px-3 py-1.5 font-mono text-xs ${activeTab === 'network' ? 'bg-raised text-inktext' : 'text-muted hover:text-inktext'}`}>
-          {activeTab === 'network' && <span className="mr-1 text-accent">▸</span>}Network
+        <button type="button" onClick={() => setView('logs')}
+          className={`rounded px-3 py-1.5 font-mono text-xs ${view === 'logs' ? 'bg-raised text-inktext' : 'text-muted hover:text-inktext'}`}>
+          {view === 'logs' && <span className="mr-1 text-accent">▸</span>}Logs
+        </button>
+        <button type="button" onClick={() => setView('network')}
+          className={`rounded px-3 py-1.5 font-mono text-xs ${view === 'network' ? 'bg-raised text-inktext' : 'text-muted hover:text-inktext'}`}>
+          {view === 'network' && <span className="mr-1 text-accent">▸</span>}Network
         </button>
       </div>
 
@@ -155,7 +204,7 @@ export default function LogsSection(): ReactNode {
         ))}
       </div>
 
-      {activeTab === 'network' ? (
+      {view === 'network' ? (
         <>
           {networkStatus && (
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded bg-surface px-3 py-2">
@@ -263,18 +312,9 @@ export default function LogsSection(): ReactNode {
             </div>
           )}
         </>
-      ) : visible.length === 0 ? (
-        <Empty>No entries in this stream yet. Attach a source or start Metro.</Empty>
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto">
-          {visible.map((entry) => (
-            <div key={entry.id} className="flex gap-3 border-b border-line/50 py-1 font-mono text-xs hover:bg-surface">
-              <span className="shrink-0 text-muted">{clock(entry.timestamp)}</span>
-              <span className={`w-12 shrink-0 uppercase ${LEVEL_CLASS[entry.level]}`}>{cut(entry.level, 5)}</span>
-              <span className="w-24 shrink-0 truncate text-muted">{cut(entry.source, 16)}</span>
-              <span className="min-w-0 break-all text-inktext">{entry.message}</span>
-            </div>
-          ))}
+        <div className="mt-3 grid min-h-0 flex-1 gap-3 lg:grid-cols-2">
+          {panes.map(paneView)}
         </div>
       )}
       <p className={`mt-3 text-[11px] ${TONE_CLASS.muted}`}>
