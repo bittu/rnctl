@@ -25,6 +25,7 @@
     "clean": "rm -rf dist"
   },
   "dependencies": {
+    "@huxinhai/mmkv": "^0.1.7",
     "@rnctl/sdk": "workspace:*"
   },
   "repository": {

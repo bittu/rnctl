@@ -1,6 +1,6 @@
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
 
@@ -151,10 +151,7 @@ export default definePlugin({
             sources.push({ id: path, kind: 'asyncstorage-sqlite', path, available: true });
           }
           for (const path of walkFiles(join(root, 'Documents', 'mmkv'), '.default')) {
-            sources.push({
-              id: path, kind: 'mmkv', path, available: false,
-              reason: 'MMKV reading requires a parser and possibly an encryption key',
-            });
+            sources.push({ id: path, kind: 'mmkv', path, available: true });
           }
           for (const path of walkFiles(join(root, 'Documents'), '.db')) {
             sources.push({ id: path, kind: 'sqlite', path, available: true });
@@ -181,10 +178,7 @@ export default definePlugin({
           } else if (path.includes('async-storage') && path.endsWith('.sqlite')) {
             sources.push({ id: path, kind: 'asyncstorage-sqlite', path, available: true });
           } else if (path.includes('/mmkv/')) {
-            sources.push({
-              id: path, kind: 'mmkv', path, available: false,
-              reason: 'MMKV reading requires a parser and possibly an encryption key',
-            });
+            sources.push({ id: path, kind: 'mmkv', path, available: true });
           } else if (path.endsWith('.db')) {
             sources.push({ id: path, kind: 'sqlite', path, available: true });
           }
@@ -192,6 +186,14 @@ export default definePlugin({
         return { sources };
       },
     });
+
+    // MMKV is opened through the real Tencent core so the on-disk format is never hand-rolled.
+    const openMmkv = async (path: string, cryptKey?: string) => {
+      const { MMKV } = await import('@huxinhai/mmkv');
+      const root = dirname(path);
+      MMKV.initialize(root, 4);
+      return new MMKV(basename(path), { rootPath: root, cryptKey });
+    };
 
     ctx.registerRpc('storage.read', {
       inputSchema: z.object({
@@ -201,10 +203,22 @@ export default definePlugin({
         kind: z.enum(['asyncstorage-json', 'asyncstorage-sqlite', 'sqlite', 'mmkv']),
         limit: z.number().int().positive().default(100),
         terminate: z.boolean().default(true),
+        cryptKey: z.string().optional(),
       }),
-      handler: async ({ app, platform, source, kind, limit, terminate }) => {
+      handler: async ({ app, platform, source, kind, limit, terminate, cryptKey }) => {
         if (kind === 'mmkv') {
-          return { available: false, reason: 'MMKV reading is not supported yet', entries: [] };
+          try {
+            const store = await openMmkv(source, cryptKey);
+            const entries = store.allKeys().slice(0, limit).map((key) => ({ key, value: store.getString(key) ?? '' }));
+            store.close();
+            return { available: true, entries };
+          } catch (error) {
+            return {
+              available: false,
+              reason: `MMKV store could not be opened — if it is encrypted, supply the key: ${String(error)}`,
+              entries: [],
+            };
+          }
         }
         try {
           if (terminate) await terminateApp(app, platform, platform === 'android' ? await firstDevice() : undefined);
@@ -252,10 +266,20 @@ export default definePlugin({
         key: z.string(),
         value: z.string(),
         confirm: z.boolean().default(false),
+        cryptKey: z.string().optional(),
       }),
-      handler: async ({ app, platform, source, kind, key, value, confirm }) => {
+      handler: async ({ app, platform, source, kind, key, value, confirm, cryptKey }) => {
         if (!confirm) return { written: false, reason: 'Confirmation required: pass confirm: true' };
-        if (kind === 'mmkv') return { written: false, reason: 'MMKV writing is not supported' };
+        if (kind === 'mmkv') {
+          try {
+            const store = await openMmkv(source, cryptKey);
+            store.setString(key, value);
+            store.close();
+            return { written: true };
+          } catch (error) {
+            return { written: false, reason: `MMKV store could not be opened — if it is encrypted, supply the key: ${String(error)}` };
+          }
+        }
 
         const scratch = mkdtempSync(join(tmpdir(), 'rnctl-storage-write-'));
         const local = join(scratch, 'store');
@@ -312,6 +336,38 @@ export default definePlugin({
           return { written: false, reason: String(error) };
         } finally {
           rmSync(scratch, { recursive: true, force: true });
+        }
+      },
+    });
+
+    ctx.registerRpc('storage.delete', {
+      inputSchema: z.object({
+        app: z.string(),
+        platform: z.enum(['ios', 'android']),
+        source: z.string(),
+        kind: z.enum(['asyncstorage-json', 'asyncstorage-sqlite', 'sqlite', 'mmkv']),
+        key: z.string(),
+        confirm: z.boolean().default(false),
+        cryptKey: z.string().optional(),
+      }),
+      handler: async ({ source, kind, key, confirm, cryptKey }) => {
+        if (!confirm) return { deleted: false, reason: 'Confirmation required: pass confirm: true' };
+        try {
+          if (kind === 'mmkv') {
+            const store = await openMmkv(source, cryptKey);
+            store.removeValueForKey(key);
+            store.close();
+            return { deleted: true, key };
+          }
+          if (kind === 'asyncstorage-json') {
+            const parsed = JSON.parse(readFileSync(source, 'utf8')) as Record<string, string>;
+            delete parsed[key];
+            writeFileSync(source, JSON.stringify(parsed));
+            return { deleted: true, key };
+          }
+          return { deleted: false, reason: 'Delete is supported for MMKV and AsyncStorage JSON only' };
+        } catch (error) {
+          return { deleted: false, reason: String(error) };
         }
       },
     });

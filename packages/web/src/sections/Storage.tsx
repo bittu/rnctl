@@ -16,6 +16,7 @@ export default function StorageSection(): ReactNode {
   const [confirming, setConfirming] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cryptKey, setCryptKey] = useState('');
 
   useEffect(() => {
     void client.call<{ apps: StorageApp[] }>('storage.apps')
@@ -46,7 +47,7 @@ export default function StorageSection(): ReactNode {
     setSelectedKey(null);
     setMessage(null);
     void client.call<{ available: boolean; reason?: string; entries: StorageEntry[] }>('storage.read', {
-      app: app.id, platform: app.platform, source: next.id, kind: next.kind, limit: 200,
+      app: app.id, platform: app.platform, source: next.id, kind: next.kind, limit: 200, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
         if (!result.available) {
@@ -67,12 +68,33 @@ export default function StorageSection(): ReactNode {
     setConfirmText('');
   };
 
+  const remove = (): void => {
+    if (!app || !source || !selectedKey) return;
+    setBusy(true);
+    void client.call<{ deleted: boolean; reason?: string }>('storage.delete', {
+      app: app.id, platform: app.platform, source: source.id, kind: source.kind,
+      key: selectedKey, confirm: true, cryptKey: cryptKey || undefined,
+    })
+      .then((result) => {
+        const text = result.deleted ? `Deleted ${selectedKey}` : result.reason ?? 'Delete refused';
+        setMessage(text);
+        notify(text, result.deleted ? 'good' : 'bad');
+        if (!result.deleted) return;
+        setSelectedKey(null);
+        void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
+          app: app.id, platform: app.platform, source: source.id, kind: source.kind, limit: 200, terminate: false,
+        }).then((r) => { if (r.available) setEntries(r.entries); }).catch(() => { /* delete result already reported */ });
+      })
+      .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.delete: ${reasonText(reason)}`, 'bad'); })
+      .finally(() => setBusy(false));
+  };
+
   const write = (): void => {
     if (!app || !source || !selectedKey) return;
     setBusy(true);
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
       app: app.id, platform: app.platform, source: source.id, kind: source.kind,
-      key: selectedKey, value: draft, confirm: true,
+      key: selectedKey, value: draft, confirm: true, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
         setConfirming(false);
@@ -129,6 +151,12 @@ export default function StorageSection(): ReactNode {
                   ))}
                 </div>
               )}
+              {source?.kind === 'mmkv' && (
+                <Field label="MMKV encryption key" hint="Optional · only for encrypted stores; plain stores ignore it">
+                  <input className={inputClass} type="password" value={cryptKey} placeholder="leave empty for plain stores"
+                    onChange={(event) => setCryptKey(event.target.value)} />
+                </Field>
+              )}
             </>
           )}
         </div>
@@ -137,10 +165,6 @@ export default function StorageSection(): ReactNode {
           <h3 className="mb-2 font-display text-base font-semibold">3 · Entries</h3>
           {!source ? (
             <Empty>Select an app and a storage source to read its entries.</Empty>
-          ) : source.kind === 'mmkv' ? (
-            <div className="rounded border border-warn/40 bg-warn/10 p-4 text-sm text-warn">
-              MMKV is not supported in the web dashboard. Reading it needs a parser and, for encrypted stores, an app-provided key.
-            </div>
           ) : entries.length === 0 ? (
             <Empty>{message ?? 'No entries in this store.'}</Empty>
           ) : (
@@ -169,7 +193,8 @@ export default function StorageSection(): ReactNode {
                   {!confirming ? (
                     <div className="mt-3 flex items-center gap-2">
                       <Btn disabled={busy} onClick={() => setConfirming(true)}>Edit value…</Btn>
-                      <span className="text-[11px] text-muted">Writes require a confirmation step.</span>
+                      <Btn tone="bad" disabled={busy} onClick={remove}>Delete key</Btn>
+                      <span className="text-[11px] text-muted">Writes and deletes require a confirmation step.</span>
                     </div>
                   ) : (
                     <div className="mt-3 space-y-2 rounded border border-warn/40 p-3">
@@ -178,6 +203,7 @@ export default function StorageSection(): ReactNode {
                         <input className={`${inputClass} max-w-xs`} value={confirmText} placeholder="write"
                           onChange={(event) => setConfirmText(event.target.value)} />
                         <Btn solid tone="warn" disabled={busy || confirmText.trim().toLowerCase() !== 'write'} onClick={write}>Confirm write</Btn>
+                        <Btn solid tone="bad" disabled={busy || confirmText.trim().toLowerCase() !== 'write'} onClick={remove}>Confirm delete</Btn>
                         <Btn disabled={busy} onClick={() => { setConfirming(false); setConfirmText(''); }}>Cancel</Btn>
                       </div>
                     </div>

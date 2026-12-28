@@ -314,7 +314,7 @@ Guiding principle: **every rnctl capability should work on both iOS and Android 
 
 - [x] **Screen recording + replay** (parity with Radon / lazymobile): `simctl io recordVideo` on iOS (validated), `screenrecord` on Android (implemented; needs a working emulator encoder); clips stored under `.rnctl/recordings` and played back in the web dashboard.
 - [ ] **Multi-pane side-by-side logs** with per-level colouring (currently per-source tabs; levels already coloured).
-- [ ] **Storage full CRUD**: auto-detect and list/add/update/delete for AsyncStorage, SQLite and MMKV (MMKV needs a binary parser + app-provided encryption key).
+- [x] **Storage full CRUD**: auto-detect and list/add/update/delete for AsyncStorage and SQLite; MMKV CRUD via the real Tencent core (`@huxinhai/mmkv`), encrypted stores accept an app-provided key. SecureStore/Keychain remains unsupported.
 - [ ] **iOS frame-rate sampling** (parity with Android `gfxinfo`).
 - [ ] **CPU and memory usage** for both platforms (currently absent).
 - [ ] **Windows support**: Android-only on Windows (adb path); make code paths Windows-safe; iOS remains macOS-only.

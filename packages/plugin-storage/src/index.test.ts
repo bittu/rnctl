@@ -6,6 +6,25 @@ import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin, { parseAndroidApps, parseIosApps, sqlEntries } from './index.js';
 
+vi.mock('@huxinhai/mmkv', () => {
+  // Shared backing per store so separate open() calls see the same data.
+  const stores = new Map<string, Map<string, string>>();
+  class FakeMMKV {
+    private readonly data: Map<string, string>;
+    constructor(id: string, options?: { rootPath?: string }) {
+      const key = `${options?.rootPath ?? ''}/${id}`;
+      if (!stores.has(key)) stores.set(key, new Map());
+      this.data = stores.get(key)!;
+    }
+    allKeys(): string[] { return [...this.data.keys()]; }
+    getString(key: string): string | null { return this.data.get(key) ?? null; }
+    setString(key: string, value: string): void { this.data.set(key, value); }
+    removeValueForKey(key: string): void { this.data.delete(key); }
+    close(): void { /* noop */ }
+  }
+  return { MMKV: Object.assign(FakeMMKV, { initialize: () => undefined }) };
+});
+
 describe('app parsers', () => {
   it('extracts iOS bundle ids and Android packages', () => {
     expect(parseIosApps([
@@ -161,6 +180,44 @@ describe('plugin-storage', () => {
     }
   });
 
+  it('performs MMKV CRUD through the storage RPCs', async () => {
+    const rpcs = new Map<string, RpcMethod>();
+    const ctx = {
+      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      processes: { spawn: vi.fn(), exec: vi.fn(), stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
+      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+      registerCommand: vi.fn(),
+    } as unknown as PluginContext;
+    await plugin.setup(ctx);
+    const base = { app: 'com.example.app', platform: 'ios' as const, source: '/tmp/mmkv/default', kind: 'mmkv' as const };
+
+    const write = await rpcs.get('storage.write')!.handler({ ...base, key: 'a', value: '1', confirm: true });
+    expect(write).toMatchObject({ written: true });
+    const read = await rpcs.get('storage.read')!.handler({ ...base, limit: 10, terminate: false });
+    expect((read as { entries: Array<{ key: string }> }).entries.map((e) => e.key)).toEqual(['a']);
+    const del = await rpcs.get('storage.delete')!.handler({ ...base, key: 'a', confirm: true });
+    expect(del).toMatchObject({ deleted: true });
+    const after = await rpcs.get('storage.read')!.handler({ ...base, limit: 10, terminate: false });
+    expect((after as { entries: unknown[] }).entries).toHaveLength(0);
+  });
+
+  it('requires confirmation before MMKV delete', async () => {
+    const rpcs = new Map<string, RpcMethod>();
+    const ctx = {
+      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      processes: { spawn: vi.fn(), exec: vi.fn(), stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
+      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+      registerCommand: vi.fn(),
+    } as unknown as PluginContext;
+    await plugin.setup(ctx);
+    const del = await rpcs.get('storage.delete')!.handler({
+      app: 'a', platform: 'ios', source: '/tmp/mmkv/default', kind: 'mmkv', key: 'k',
+    });
+    expect(del).toMatchObject({ deleted: false, reason: expect.stringContaining('Confirmation') });
+  });
+
   it('reports MMKV and full clear as unavailable', async () => {
     const rpcs = new Map<string, RpcMethod>();
     const ctx = {
@@ -174,9 +231,7 @@ describe('plugin-storage', () => {
     expect(await rpcs.get('storage.write')!.handler({
       app: 'a', platform: 'ios', source: 's', kind: 'asyncstorage-json', key: 'k', value: 'v', confirm: false,
     })).toMatchObject({ written: false, reason: expect.stringContaining('Confirmation') });
-    const read = await rpcs.get('storage.read')!.handler({
-      app: 'a', platform: 'ios', source: 's', kind: 'mmkv', limit: 10,
-    }) as { available: boolean };
-    expect(read.available).toBe(false);
+    const cleared = await rpcs.get('storage.clear')!.handler({ app: 'a', source: 's' }) as { available: boolean };
+    expect(cleared.available).toBe(false);
   });
 });

@@ -4,6 +4,7 @@ packages:
 onlyBuiltDependencies:
   - esbuild
 allowBuilds:
+  '@huxinhai/mmkv': true
   esbuild: true
 minimumReleaseAgeExclude:
   - '@turbo/darwin-64@2.11.13'

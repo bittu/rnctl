@@ -62,7 +62,8 @@ rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 | Network capture (HTTP(S), bodies, copy as cURL) | ✅ RN 0.83+ | ✅ RN 0.83+ |
 | WebSocket frames | ❌ RN Network-domain limit | ❌ same |
 | Storage: AsyncStorage / SQLite read + confirmed write | ✅ | ✅ |
-| Storage: MMKV / SecureStore | ❌ unsupported | ❌ unsupported |
+| Storage: MMKV read / write / delete | ✅ | ✅ |
+| Storage: SecureStore / Keychain | ❌ unsupported | ❌ unsupported |
 | Frame rate sampling | ❌ | ✅ (`gfxinfo`) |
 | Crash collection + JS symbolication | ✅ | ✅ |
 | Tweaks: location, appearance, status bar, network, battery, airplane | ✅ | ✅ |
@@ -91,7 +92,7 @@ Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discove
 
 ## Known limitations
 
-MMKV and SecureStore are not supported; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android factory wipe is unsupported (recreate the AVD). See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
+SecureStore/Keychain is not supported; MMKV encrypted stores need the app's encryption key supplied in the storage explorer; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android factory wipe is unsupported (recreate the AVD). See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 
 ## Development
 

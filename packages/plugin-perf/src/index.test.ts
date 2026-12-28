@@ -31,7 +31,7 @@ describe('perf parsers', () => {
 });
 
 describe('plugin-perf', () => {
-  function setup(execImpl?: (command: string, args?: string[]) => { stdout: string; stderr: string; exitCode: number }) {
+  function setup(execImpl?: (command: string, args?: string[]) => Promise<{ stdout: string; stderr: string; exitCode: number }>) {
     const rpcs = new Map<string, RpcMethod>();
     const emitted: Array<{ topic: string; payload: unknown }> = [];
     const exec = vi.fn(execImpl ?? (async () => ({
