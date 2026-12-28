@@ -37,17 +37,26 @@ describe('device parsers', () => {
 
 function setupActions() {
   const rpcs = new Map<string, RpcMethod>();
+  const listeners = new Map<string, (payload: unknown) => void>();
   const exec = vi.fn(async (_command: string, _args?: string[]) => ({ stdout: '', stderr: '', exitCode: 0 }));
   const spawn = vi.fn(async (id: string) => ({ id, pid: 99 }));
   const emit = vi.fn(async () => {});
   const ctx = {
-    bus: { on: vi.fn(), off: vi.fn(), emit, onAny: vi.fn() },
+    bus: {
+      on: (topic: string, listener: (payload: unknown) => void) => {
+        listeners.set(topic, listener);
+        return () => { listeners.delete(topic); };
+      },
+      off: vi.fn(),
+      emit,
+      onAny: vi.fn(),
+    },
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     processes: { spawn, exec, stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
     registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
     registerCommand: vi.fn(),
   } as unknown as PluginContext;
-  return { ctx, rpcs, exec, spawn, emit };
+  return { ctx, rpcs, exec, spawn, emit, listeners };
 }
 
 describe('device actions', () => {
@@ -153,6 +162,23 @@ describe('device actions', () => {
     } finally {
       platformSpy.mockRestore();
     }
+  });
+
+  it('records a bounded clip and pulls it when the recorder exits', async () => {
+    const { ctx, rpcs, spawn, exec, emit, listeners } = setupActions();
+    await plugin.setup(ctx);
+    const result = await rpcs.get('devices.record')!.handler({ id: 'emulator-5554', platform: 'android', durationSec: 5 });
+    expect(result).toMatchObject({ ok: true });
+    expect(spawn).toHaveBeenCalledWith(
+      'record:emulator-5554',
+      'adb',
+      ['-s', 'emulator-5554', 'shell', 'screenrecord', '--time-limit', '5', expect.stringContaining('.mp4')],
+    );
+
+    listeners.get('process:exit')?.({ id: 'record:emulator-5554', code: 0, signal: null });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(exec).toHaveBeenCalledWith('adb', expect.arrayContaining(['pull']));
+    expect(emit).toHaveBeenCalledWith('device:recording', expect.objectContaining({ platform: 'android' }));
   });
 
   it('captures a PNG screenshot from an Android emulator', async () => {

@@ -1,7 +1,7 @@
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { definePlugin, z, type DeviceInfo } from '@rnctl/sdk';
+import { definePlugin, z, type DeviceInfo, type ProcessExit } from '@rnctl/sdk';
 
 interface SimctlDevice {
   name?: string;
@@ -354,6 +354,52 @@ export default definePlugin({
           return { ok: false, message: String(error) };
         } finally {
           rmSync(file, { force: true });
+        }
+      },
+    });
+
+    // Bounded recordings avoid fragile stop-signals: screenrecord self-finalizes on --time-limit,
+    // and the iOS recorder is stopped by the supervisor after the same window.
+    const recordings = new Map<string, { platform: 'ios' | 'android'; remote?: string; local: string }>();
+    ctx.bus.on<ProcessExit>('process:exit', ({ id }) => {
+      if (!id.startsWith('record:')) return;
+      const key = id.slice('record:'.length);
+      const record = recordings.get(key);
+      if (!record) return;
+      recordings.delete(key);
+      void (async () => {
+        if (record.platform === 'android' && record.remote) {
+          await ctx.processes.exec('adb', ['-s', key, 'pull', record.remote, record.local]).catch(() => undefined);
+        }
+        void ctx.bus.emit('device:recording', { id: key, platform: record.platform, path: record.local });
+      })();
+    });
+
+    ctx.registerRpc('devices.record', {
+      inputSchema: deviceInput.extend({
+        durationSec: z.number().int().min(1).max(180).default(10),
+      }),
+      handler: async ({ id, platform, durationSec }) => {
+        const resolved = await platformFor(id, platform);
+        if (!resolved) return { ok: false, message: `Unknown device: ${id}` };
+        const local = join(tmpdir(), `rnctl-rec-${Date.now()}.mp4`);
+        try {
+          if (resolved === 'ios') {
+            await ctx.processes.spawn(`record:${id}`, 'xcrun', ['simctl', 'io', id, 'recordVideo', local]);
+            recordings.set(id, { platform: 'ios', local });
+            setTimeout(() => { void ctx.processes.stop(`record:${id}`).catch(() => undefined); }, durationSec * 1000);
+            return { ok: true, message: `Recording ${durationSec}s; path emitted on completion` };
+          }
+          const remote = `/sdcard/rnctl-rec-${Date.now()}.mp4`;
+          await ctx.processes.spawn(
+            `record:${id}`,
+            'adb',
+            ['-s', id, 'shell', 'screenrecord', '--time-limit', String(durationSec), remote],
+          );
+          recordings.set(id, { platform: 'android', remote, local });
+          return { ok: true, message: `Recording ${durationSec}s; pulled on completion` };
+        } catch (error) {
+          return { ok: false, message: String(error) };
         }
       },
     });
