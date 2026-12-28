@@ -56,7 +56,7 @@ async function reloadViaInspector(): Promise<{ sent: boolean; message: string }>
 
 export default definePlugin({
   name: '@rnctl/plugin-metro',
-  version: '0.3.0',
+  version: '0.3.1',
   description: 'Metro bundler and app build supervision',
   async setup(ctx) {
     // shortcut: Expo project detection is not implemented; Metro CLI is assumed.

@@ -55,7 +55,7 @@ export function parseAvds(output: string): DeviceInfo[] {
 
 export default definePlugin({
   name: '@rnctl/plugin-devices',
-  version: '0.3.0',
+  version: '0.3.1',
   description: 'Unified iOS simulator and Android emulator lifecycle',
   async setup(ctx) {
     const discover = async (): Promise<DeviceInfo[]> => {
