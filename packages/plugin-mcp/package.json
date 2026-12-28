@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-mcp",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Local MCP server exposing rnctl state and actions to AI agents",
   "type": "module",
   "main": "./dist/index.js",
@@ -35,6 +35,6 @@
   },
   "homepage": "https://github.com/bittu/rnctl#readme",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.4.0"
   }
 }

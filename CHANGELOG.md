@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 — 2026-12-28
+
+- Restore the Node engine floor to `>=26.4.0`. The terminal dashboard renders with OpenTUI, which requires Node 26.4+ and fails to load below it; 0.3.1's `>=24.0.0` floor was wrong and made `npx @rnctl/cli` fail on older Node. Use the repo's `.nvmrc` (26.13.1).
+
 ## 0.3.1 — 2026-12-28
 
 ### Features

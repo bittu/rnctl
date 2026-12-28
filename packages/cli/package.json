@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/cli",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "One mission control for React Native",
   "type": "module",
   "bin": {
@@ -47,6 +47,6 @@
   },
   "homepage": "https://github.com/bittu/rnctl#readme",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.4.0"
   }
 }

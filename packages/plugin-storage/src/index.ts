@@ -92,7 +92,7 @@ export function sqlEntries(path: string, limit: number): StorageEntry[] {
 
 export default definePlugin({
   name: '@rnctl/plugin-storage',
-  version: '0.3.1',
+  version: '0.3.2',
   description: 'Read AsyncStorage and SQLite from app containers',
   async setup(ctx: PluginContext) {
     // shortcut: MMKV and write-back are unsupported; encrypted MMKV needs an app-provided key.

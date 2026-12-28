@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/tui",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Ink terminal dashboard for rnctl",
   "type": "module",
   "main": "./dist/index.js",
@@ -37,6 +37,6 @@
   },
   "homepage": "https://github.com/bittu/rnctl#readme",
   "engines": {
-    "node": ">=24.0.0"
+    "node": ">=26.4.0"
   }
 }
