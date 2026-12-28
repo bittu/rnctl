@@ -202,7 +202,7 @@ export default definePlugin({
             const serial = device ? ['-s', device] : [];
             const mem = await ctx.processes.exec('adb', [...serial, 'shell', 'dumpsys', 'meminfo', app]);
             const cpu = await ctx.processes.exec('adb', [...serial, 'shell', 'dumpsys', 'cpuinfo']);
-            const pss = /TOTAL\s+PSS:\s*([\d,]+)K/.exec(mem.stdout)?.[1];
+            const pss = /TOTAL\s+PSS:\s*([\d,]+)/.exec(mem.stdout)?.[1];
             const cpuLine = cpu.stdout.split('\n').find((row) => row.includes(app));
             const cpuPct = /([\d.]+)%/.exec(cpuLine ?? '')?.[1];
             return {
