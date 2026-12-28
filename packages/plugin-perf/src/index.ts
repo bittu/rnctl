@@ -188,6 +188,40 @@ export default definePlugin({
       inputSchema: z.object({ limit: z.number().int().positive().default(100) }),
       handler: async ({ limit }) => ({ samples: samples.slice(-limit) }),
     });
+
+    // CPU/memory are host-side reads: adb dumpsys/top on Android, the host process table on an iOS simulator.
+    ctx.registerRpc('perf.usage', {
+      inputSchema: z.object({
+        app: z.string(),
+        platform: z.enum(['ios', 'android']).default('android'),
+        device: z.string().optional(),
+      }),
+      handler: async ({ app, platform, device }) => {
+        try {
+          if (platform === 'android') {
+            const serial = device ? ['-s', device] : [];
+            const mem = await ctx.processes.exec('adb', [...serial, 'shell', 'dumpsys', 'meminfo', app]);
+            const cpu = await ctx.processes.exec('adb', [...serial, 'shell', 'dumpsys', 'cpuinfo']);
+            const pss = /TOTAL\s+PSS:\s*([\d,]+)K/.exec(mem.stdout)?.[1];
+            const cpuLine = cpu.stdout.split('\n').find((row) => row.includes(app));
+            const cpuPct = /([\d.]+)%/.exec(cpuLine ?? '')?.[1];
+            return {
+              available: Boolean(pss || cpuPct),
+              cpuPct: cpuPct ? Number(cpuPct) : undefined,
+              memMb: pss ? Math.round(Number(pss.replace(/,/g, '')) / 1024) : undefined,
+            };
+          }
+          const name = app.split('.').pop() ?? app;
+          const ps = await ctx.processes.exec('ps', ['-axo', 'pid,pcpu,rss,comm']);
+          const line = ps.stdout.split('\n').find((row) => row.toLowerCase().includes(name.toLowerCase()));
+          const cols = line?.trim().split(/\s+/);
+          if (!cols || cols.length < 4) return { available: false };
+          return { available: true, cpuPct: Number(cols[1]), memMb: Math.round(Number(cols[2]) / 1024) };
+        } catch (error) {
+          return { available: false, reason: String(error) };
+        }
+      },
+    });
   },
   async teardown() {
     if (timer) clearInterval(timer);

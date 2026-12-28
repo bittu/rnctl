@@ -15,6 +15,21 @@ export default function PerfSection(): ReactNode {
   const [symbolicated, setSymbolicated] = useState<{ ok: boolean; text: string } | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [usage, setUsage] = useState<{ available: boolean; cpuPct?: number; memMb?: number; reason?: string } | null>(null);
+
+  const sampleUsage = async (): Promise<void> => {
+    setBusy(true);
+    try {
+      const result = await client.call<{ available: boolean; cpuPct?: number; memMb?: number; reason?: string }>(
+        'perf.usage', { app: fpsApp.trim(), platform: 'android' },
+      );
+      setUsage(result);
+    } catch (reason: unknown) {
+      notify(`perf.usage: ${reasonText(reason)}`, 'bad');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   useEffect(() => {
     let settled = false;
@@ -122,7 +137,17 @@ export default function PerfSection(): ReactNode {
               {sampling ? 'Stop' : 'Start'}
             </Btn>
           </div>
-          <p className="mt-1 text-[11px] text-muted">Android only · samples arrive live from the daemon.</p>
+          <div className="mt-2 flex gap-2">
+            <Btn disabled={busy || !fpsApp.trim()} onClick={() => void sampleUsage()}>Sample CPU / memory</Btn>
+            {usage && (
+              <span className="font-mono text-xs text-inktext">
+                {usage.available
+                  ? `cpu ${usage.cpuPct ?? '?'}% · mem ${usage.memMb ?? '?'} MB`
+                  : usage.reason ?? 'unavailable'}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-[11px] text-muted">FPS is Android only; CPU/memory read from the device or host process.</p>
           <div className="mt-3 max-h-52 overflow-auto rounded border border-line">
             {samples.length === 0 ? (
               <p className="p-4 text-center text-xs text-muted">No samples yet.</p>

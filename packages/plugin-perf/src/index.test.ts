@@ -31,14 +31,14 @@ describe('perf parsers', () => {
 });
 
 describe('plugin-perf', () => {
-  function setup() {
+  function setup(execImpl?: (command: string, args?: string[]) => { stdout: string; stderr: string; exitCode: number }) {
     const rpcs = new Map<string, RpcMethod>();
     const emitted: Array<{ topic: string; payload: unknown }> = [];
-    const exec = vi.fn(async () => ({
+    const exec = vi.fn(execImpl ?? (async () => ({
       stdout: 'Janky frames: 10 (10.00%)\n95th percentile: 20ms\n',
       stderr: '',
       exitCode: 0,
-    }));
+    })));
     const ctx = {
       bus: {
         on: vi.fn(), off: vi.fn(), onAny: vi.fn(),
@@ -60,6 +60,20 @@ describe('plugin-perf', () => {
       stack: 'at foo@1:2',
     }) as { available: boolean };
     expect(result.available).toBe(false);
+  });
+
+  it('reads Android CPU and memory from dumpsys', async () => {
+    const { ctx, rpcs } = setup(async (_command, args) => {
+      if (args?.includes('meminfo')) return { stdout: 'TOTAL PSS: 123,456K\n', stderr: '', exitCode: 0 };
+      return { stdout: '  12.5%  1234/com.example.app: 12.5% user + 0% kernel\n', stderr: '', exitCode: 0 };
+    });
+    await plugin.setup(ctx);
+    const result = await rpcs.get('perf.usage')!.handler({ app: 'com.example.app', platform: 'android' }) as {
+      available: boolean; cpuPct?: number; memMb?: number;
+    };
+    expect(result.available).toBe(true);
+    expect(result.cpuPct).toBe(12.5);
+    expect(result.memMb).toBe(121);
   });
 
   it('samples frame metrics and emits events', async () => {
