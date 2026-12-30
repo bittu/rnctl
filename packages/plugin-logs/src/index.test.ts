@@ -149,4 +149,32 @@ describe('plugin-logs', () => {
     expect(entries.map((entry) => entry.level)).toEqual(['error', 'debug', 'error', 'warn']);
     expect(entries.at(-1)).toMatchObject({ source: 'console', message: 'from js' });
   });
+
+  it('scopes native logs to the project app, and says when it is not installed', async () => {
+    const { ctx, rpcs } = setup();
+    ctx.getRpc = ((name: string) => (name === 'project.info'
+      ? { inputSchema: { parse: (value: unknown) => value }, handler: async () => ({ appIds: { android: 'com.shop' } }) }
+      : undefined)) as unknown as PluginContext['getRpc'];
+    vi.mocked(ctx.processes.exec).mockImplementation(async (_command, args) => ({
+      stdout: args?.includes('devices') ? 'List of devices attached\nemulator-5554\tdevice\n'
+        : args?.includes(`'com.shop'`) ? 'package:com.shop.debug uid:10201\npackage:com.shopping uid:10202\n' : '',
+      stderr: '', exitCode: 0,
+    }));
+    await plugin.setup(ctx);
+    const attach = (app?: string) => rpcs.get('logs.attach')!.handler({ source: 'android', app }) as Promise<{ sessionId: string; app: string; defaultApp: string; message: string }>;
+    const spawned = () => vi.mocked(ctx.processes.spawn).mock.calls.map((call) => call[2]!.at(-1));
+
+    // A debug suffix counts as the same app; a longer name that merely starts alike does not.
+    expect(await attach()).toMatchObject({ app: 'com.shop.debug', defaultApp: 'com.shop' });
+    expect(spawned()).toEqual(['--uid=10201']);
+
+    const missing = await attach('com.other');
+    expect(missing.message).toContain('com.other is not installed');
+    expect(spawned()).toHaveLength(1);
+    const { entries } = await rpcs.get('logs.list')!.handler({ sessionId: missing.sessionId, limit: 10 }) as { entries: LogEntry[] };
+    expect(entries.map((entry) => entry.level)).toEqual(['warn']);
+
+    expect(await attach('*')).toMatchObject({ app: '*' });
+    expect(spawned().at(-1)).toBe('*:W');
+  });
 });

@@ -29,7 +29,7 @@ type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
 type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSourcemap' | 'perfStack' | 'perfApp'
   | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig'
-  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter';
+  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter' | 'logApp';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
 interface MetroRunResult { started: boolean; message?: string; pid?: number }
@@ -50,8 +50,11 @@ interface LogSession {
   source: LogSourceId;
   label: string;
   entries: LogEntry[];
+  /** Native tabs: the app whose logs are shown (`*` for all), and the project's own. */
+  app?: string;
+  defaultApp?: string;
 }
-interface AttachResult { sessionId: string; started: boolean; message: string }
+interface AttachResult { sessionId: string; started: boolean; message: string; app?: string; defaultApp?: string }
 interface NetworkStatus { available: boolean; reason?: string; targets: number; attached: boolean }
 interface StorageApp { id: string; platform: Platform; device: string }
 /** The same bundle id can exist on both platforms and on several devices. */
@@ -170,7 +173,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
 /** Second footer line: the keys that do something on the current screen. */
 const SCREEN_HINTS: Record<ScreenId, string> = {
   devices: 'Devices: b/p boot · c cold · e erase · n create · v reverse · f install · a run · I/A build',
-  logs: 'Logs: 1-5 source · ↑↓ pick (requests on Network) · Enter attach · Tab/[ ] tabs · f filter · w close · c clear',
+  logs: 'Logs: 1-5 source · a app · u app default · f regex · Tab tabs · w close · c clear',
   metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
   environment: 'Environment: checks refresh when you open this screen',
   broadcast: 'Broadcast: r reload · k shake · d link · t dark',
@@ -476,7 +479,7 @@ function shortMessage(message: string): string {
     .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(?:Db|Df|I|E|F|A)\s+[^[]*\[\d+:[0-9a-f]+\]\s+/, '');
 }
 
-function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter }: {
+function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter, onEditApp, onDefaultApp }: {
   entries: LogEntry[];
   sources: LogSource[];
   sessions: LogSession[];
@@ -486,6 +489,8 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   networkEntries: NetworkEntry[];
   selectedRequestId: string | null;
   logFilter?: string;
+  onEditApp: () => void;
+  onDefaultApp: () => void;
   onSelectTab: (sessionId: string | null) => void;
   onCloseTab: (sessionId: string) => void;
   onAttachSource: (source: LogSource) => void;
@@ -496,6 +501,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   const logPattern = logFilter ? (() => { try { return new RegExp(logFilter); } catch { return undefined; } })() : undefined;
   const filtered = logPattern ? visible.filter((entry) => logPattern!.test(entry.message)) : visible;
   const networkActive = activeSessionId === NETWORK_SESSION_ID;
+  const appSession = sessions.find((session) => session.sessionId === activeSessionId && (session.source === 'android' || session.source === 'ios'));
   const chip = (key: string, label: string, active: boolean, tone: Tone, onPress: () => void): ReactNode => createElement(
     'box',
     {
@@ -548,6 +554,18 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
           () => { onSelectSource(index); onAttachSource(source); },
         )),
       ),
+      appSession
+        ? createElement(
+          'box',
+          { flexDirection: 'row', gap: 1, flexShrink: 0, height: 1 },
+          t('App filter:', { fg: C.muted, shrink: true }),
+          t(appSession.app === '*' ? 'all apps' : appSession.app ?? 'all apps', { fg: C.accent, bold: true, truncate: true }),
+          chip('app-edit', 'a change', false, 'accent', onEditApp),
+          appSession.defaultApp && appSession.app !== appSession.defaultApp
+            ? chip('app-default', 'u app default', false, 'warn', onDefaultApp)
+            : t(appSession.defaultApp ? '(app default)' : '(app id not detected)', { fg: C.muted, dim: true, shrink: true }),
+        )
+        : null,
       createElement(
         'scrollbox',
         {
@@ -1783,29 +1801,52 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  const attachSource = (source: LogSource): void => {
+  const attachSource = (source: Pick<LogSource, 'id' | 'label' | 'available' | 'reason'>, app?: string, replacing?: string): void => {
     if (source.id === 'network') { attachNetwork(); return; }
     if (!source.available) {
       setNotice({ text: source.reason ?? `${source.label} is unavailable`, tone: 'warn' });
       return;
     }
-    void client.call<AttachResult>('logs.attach', { source: source.id, pid: undefined })
+    void client.call<AttachResult>('logs.attach', { source: source.id, ...(app ? { app } : {}) })
       .then((result) => {
         if (!mounted.current) return;
         setNotice({ text: result.message || `${source.label}: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
         if (!result.started || !result.sessionId) return;
-        setSessions((current) => current.some((item) => item.sessionId === result.sessionId) ? current : [...current, {
+        const tab: LogSession = {
           sessionId: result.sessionId,
           source: source.id,
           label: source.label,
           entries: [],
-        }]);
+          app: result.app,
+          defaultApp: result.defaultApp,
+        };
+        // A new filter takes over the old tab's place and releases its stream.
+        if (replacing && replacing !== result.sessionId) void client.call('logs.detach', { sessionId: replacing }).catch(() => {});
+        setSessions((current) => {
+          const rest = current.filter((item) => item.sessionId !== replacing || item.sessionId === result.sessionId);
+          if (rest.some((item) => item.sessionId === result.sessionId)) return rest;
+          const at = current.findIndex((item) => item.sessionId === replacing);
+          return at < 0 ? [...rest, tab] : [...rest.slice(0, at), tab, ...rest.slice(at)];
+        });
         setActiveSessionId(result.sessionId);
         loadSession(result.sessionId);
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `logs.attach: ${reasonText(reason)}`, tone: 'bad' });
       });
+  };
+
+  /** Re-attaches the active native tab for another app; no app means the project's own. */
+  const filterByApp = (app?: string): void => {
+    const session = sessions.find((item) => item.sessionId === activeSessionId);
+    if (!session || (session.source !== 'android' && session.source !== 'ios')) return;
+    attachSource({ id: session.source, label: session.label, available: true }, app ?? session.defaultApp, session.sessionId);
+  };
+  const editApp = (): void => {
+    const session = sessions.find((item) => item.sessionId === activeSessionId);
+    if (!session || (session.source !== 'android' && session.source !== 'ios')) return;
+    startPrompt('logApp');
+    setPromptValue(session.app ?? '');
   };
 
   const closeTab = (sessionId: string): void => {
@@ -2105,7 +2146,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const startPrompt = (kind: PromptKind): void => {
-    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate') || kind === 'logFilter';
+    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate') || kind.startsWith('log');
     const tweakPrompt = kind.startsWith('tweak');
     if (tweakPrompt && !tweakSelected) { setNotice({ text: 'Select a tweak target first', tone: 'warn' }); return; }
     if (!deviceFree && !tweakPrompt && !selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
@@ -2116,8 +2157,15 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const submitPrompt = (): void => {
     const value = promptValue.trim();
-    if (!value) { setNotice({ text: 'Enter a value first', tone: 'warn' }); return; }
+    // An empty log filter clears it; every other prompt needs a value.
+    if (!value && prompt !== 'logFilter') { setNotice({ text: 'Enter a value first', tone: 'warn' }); return; }
     if (!prompt) return;
+    if (prompt === 'logApp') {
+      setPrompt(null);
+      if (!/^(\*|[\w.-]+)$/.test(value)) { setNotice({ text: 'Enter an app id such as com.example.app, or * for all apps', tone: 'warn' }); return; }
+      filterByApp(value);
+      return;
+    }
     // Erase and platform choice submit through their own gated handlers, never this generic path.
     if (prompt === 'deviceErase' || prompt === 'deviceCreatePlatform') return;
     if (prompt === 'deviceCreateName') {
@@ -2346,7 +2394,9 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (sources[index]) attachSource(sources[index]!);
       return;
     }
-    if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); return; }
+    if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); setPromptValue(logFilter); return; }
+    if (active === 'logs' && name === 'a') { key.preventDefault(); editApp(); return; }
+    if (active === 'logs' && name === 'u') { key.preventDefault(); filterByApp(); return; }
     if (/^[0-9]$/.test(name)) {
       key.preventDefault();
       setActive(SCREENS.find((screen) => screen.key === name)!.id);
@@ -2552,6 +2602,8 @@ function Dashboard({ client }: { client: RpcClient }) {
         onNetworkRow: (entry: NetworkEntry) => { setSelectedRequestId(entry.id); showNetworkBody(entry); },
         selectedRequestId,
         logFilter,
+        onEditApp: editApp,
+        onDefaultApp: () => filterByApp(),
       });
       break;
     case 'metro':
@@ -2718,7 +2770,9 @@ function Dashboard({ client }: { client: RpcClient }) {
       : prompt === 'tweakNetwork' ? `Profile (${NETWORK_PROFILES.join('/')})`
         : prompt === 'tweakPushBundle' ? 'Push bundle id'
           : prompt === 'tweakPushPayload' ? `Push JSON for ${cut(pushBundleId, 20)}`
-            : 'Detox configuration';
+            : prompt === 'logFilter' ? 'Log regex filter'
+              : prompt === 'logApp' ? 'App id (* = all apps)'
+                : 'Detox configuration';
 
   return createElement(
     'box',
@@ -2754,7 +2808,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       createElement('box', { width: 1, flexShrink: 0, backgroundColor: C.separator }),
       createElement('box', { flexGrow: 1, flexBasis: 0, minHeight: 0, backgroundColor: C.content, paddingLeft: 1, overflow: 'hidden' }, screen),
     ),
-    prompt && (prompt.startsWith('tweak') || prompt === 'e2eConfig')
+    prompt && (prompt.startsWith('tweak') || prompt === 'e2eConfig' || prompt === 'logFilter' || prompt === 'logApp')
       ? createElement(
         'box',
         { flexShrink: 0, height: 1, backgroundColor: C.selected, paddingX: 2, flexDirection: 'row', gap: 1, overflow: 'hidden' },

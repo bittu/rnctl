@@ -10,7 +10,12 @@ interface Pane {
   sessionId?: string;
   level: LogLevel | '';
   regex: string;
+  /** Native panes: the app whose logs are shown (`*` for all), the project's own, and the edit box. */
+  app?: string;
+  defaultApp?: string;
+  draft?: string;
 }
+interface Attached { sessionId: string; started: boolean; message: string; app?: string; defaultApp?: string }
 
 const LEVEL_CLASS: Record<LogLevel, string> = {
   debug: 'text-muted', info: 'text-accent', warn: 'text-warn', error: 'text-bad',
@@ -68,6 +73,37 @@ export default function LogsSection(): ReactNode {
     setPanes((current) => current.filter((item) => item.key !== pane.key));
   };
 
+  /** Attaches a source; `replacing` swaps a pane's stream in place when its app filter changes. */
+  const attach = (source: Pick<LogSource, 'id' | 'label'>, app?: string, replacing?: Pane): void => {
+    void client.call<Attached>('logs.attach', { source: source.id, ...(app ? { app } : {}) })
+      .then((result) => {
+        notify(result.message, result.started ? 'good' : 'warn');
+        if (!result.started || !result.sessionId) return;
+        const next: Pane = {
+          key: result.sessionId, label: source.label, sourceId: source.id as Pane['sourceId'], sessionId: result.sessionId,
+          level: replacing?.level ?? '', regex: replacing?.regex ?? '',
+          app: result.app, defaultApp: result.defaultApp, draft: result.app,
+        };
+        if (replacing?.sessionId && replacing.sessionId !== result.sessionId) {
+          void client.call('logs.detach', { sessionId: replacing.sessionId }).catch(() => {});
+        }
+        setPanes((current) => {
+          if (current.some((pane) => pane.sessionId === result.sessionId)) {
+            // Already open elsewhere: drop the pane being replaced, or just restore its edit box.
+            return current
+              .filter((pane) => pane.key !== replacing?.key || pane.sessionId === result.sessionId)
+              .map((pane) => (pane.sessionId === result.sessionId ? { ...pane, draft: result.app } : pane));
+          }
+          return replacing ? current.map((pane) => (pane.key === replacing.key ? next : pane)) : [...current, next];
+        });
+        setView('logs');
+        void client.call<{ entries: LogEntry[] }>('logs.list', { sessionId: result.sessionId, limit: 200 })
+          .then((list) => setHistory((current) => ({ ...current, [result.sessionId]: list.entries })))
+          .catch(() => { /* live events still populate the pane */ });
+      })
+      .catch((reason: unknown) => notify(`logs.attach: ${reasonText(reason)}`, 'bad'));
+  };
+
   const openSource = (source: LogSource): void => {
     if (source.id === 'network') {
       setView('network');
@@ -77,20 +113,7 @@ export default function LogsSection(): ReactNode {
       notify(source.reason ?? `${source.label} is not available`, 'warn');
       return;
     }
-    void client.call<{ sessionId: string; started: boolean; message: string }>('logs.attach', { source: source.id })
-      .then((result) => {
-        notify(result.message, result.started ? 'good' : 'warn');
-        if (!result.started || !result.sessionId) return;
-        setPanes((current) => current.some((pane) => pane.sessionId === result.sessionId) ? current : [...current, {
-          key: result.sessionId, label: source.label, sourceId: source.id as Pane['sourceId'],
-          sessionId: result.sessionId, level: '', regex: '',
-        }]);
-        setView('logs');
-        void client.call<{ entries: LogEntry[] }>('logs.list', { sessionId: result.sessionId, limit: 200 })
-          .then((list) => setHistory((current) => ({ ...current, [result.sessionId]: list.entries })))
-          .catch(() => { /* live events still populate the pane */ });
-      })
-      .catch((reason: unknown) => notify(`logs.attach: ${reasonText(reason)}`, 'bad'));
+    attach(source);
   };
 
   const updatePane = (key: string, patch: Partial<Pane>): void => {
@@ -161,6 +184,23 @@ export default function LogsSection(): ReactNode {
           <button type="button" aria-label={`Close ${pane.label}`} title="Close pane"
             onClick={() => closePane(pane)} className="px-1 font-mono text-xs text-muted hover:text-bad">×</button>
         </div>
+        {(pane.sourceId === 'android' || pane.sourceId === 'ios') && (
+          <form className="flex flex-wrap items-center gap-2 border-b border-line px-2 py-1.5"
+            onSubmit={(event) => {
+              event.preventDefault();
+              attach({ id: pane.sourceId as LogSource['id'], label: pane.label }, pane.draft?.trim() || pane.defaultApp, pane);
+            }}>
+            <label className="font-mono text-[10px] uppercase tracking-wider text-muted" htmlFor={`app-${pane.key}`}>App</label>
+            <input id={`app-${pane.key}`} aria-label={`${pane.label} app filter`} value={pane.draft ?? ''}
+              placeholder="com.example.app, or * for all apps"
+              onChange={(event) => updatePane(pane.key, { draft: event.target.value })}
+              className="min-w-0 flex-1 rounded bg-ink px-2 py-0.5 font-mono text-[11px] text-inktext placeholder:text-muted" />
+            <Btn type="submit">Apply</Btn>
+            {pane.defaultApp && pane.app !== pane.defaultApp
+              ? <Btn onClick={() => attach({ id: pane.sourceId as LogSource['id'], label: pane.label }, pane.defaultApp, pane)}>App default</Btn>
+              : <span className="font-mono text-[10px] text-muted">{pane.defaultApp ? 'app default' : 'app id not detected'}</span>}
+          </form>
+        )}
         <div className="min-h-0 flex-1 overflow-auto">
           {rows.length === 0 ? (
             <p className="p-2 text-xs text-muted">No matching entries.</p>

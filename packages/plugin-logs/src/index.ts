@@ -172,36 +172,53 @@ export default definePlugin({
       },
     });
 
+    const ALL_APPS = '*';
+
+    interface AppStream { app: string; args?: string[]; missing?: string }
+
     /** `--uid` follows the app across restarts, which a process id cannot. */
-    const logcatFilter = async (serial: string, app: string | undefined, pid: string | undefined): Promise<string[]> => {
-      if (pid) return [`--pid=${pid}`];
-      if (app) {
-        const { stdout } = await ctx.processes.exec('adb', ['-s', serial, 'shell', 'pm', 'list', 'packages', '-U', shellQuote(app)]);
-        const uid = stdout.split('\n').map((line) => line.trim().split(/\s+/))
-          .find(([name]) => name === `package:${app}`)?.[1]?.replace('uid:', '');
-        if (uid) return [`--uid=${uid}`];
-      }
-      // Unknown app: React Native's tags, crashes and every warning, instead of the whole system.
-      return ['ReactNativeJS:V', 'ReactNative:V', 'AndroidRuntime:V', '*:W'];
+    const logcatFilter = async (serial: string, app: string): Promise<AppStream> => {
+      // Every app: React Native's tags, crashes and warnings, instead of the whole system.
+      if (app === ALL_APPS) return { app, args: ['ReactNativeJS:V', 'ReactNative:V', 'AndroidRuntime:V', '*:W'] };
+      const { stdout } = await ctx.processes.exec('adb', ['-s', serial, 'shell', 'pm', 'list', 'packages', '-U', shellQuote(app)]);
+      const installed = stdout.split('\n').flatMap((line) => {
+        const match = /^package:(\S+) uid:(\d+)/.exec(line.trim());
+        return match ? [{ name: match[1]!, uid: match[2]! }] : [];
+      });
+      // Debug builds often add a suffix (`com.app.debug`) to the id in build.gradle.
+      const found = installed.find((item) => item.name === app) ?? installed.find((item) => item.name.startsWith(`${app}.`));
+      return found ? { app: found.name, args: [`--uid=${found.uid}`] } : { app, missing: `${app} is not installed on ${serial}` };
     };
 
-    const simulatorPredicate = async (device: string, app: string | undefined): Promise<string> => {
+    const simulatorFilter = async (device: string, app: string): Promise<AppStream> => {
       // Apple's frameworks chatter constantly inside every app: keep the app bundle's own output, plus errors.
-      const quiet = (process: string): string =>
-        `(${process}) AND (senderImagePath CONTAINS "/Bundle/Application/" OR messageType == error OR messageType == fault)`;
-      if (app) {
-        const { stdout, exitCode } = await ctx.processes.exec('xcrun', ['simctl', 'get_app_container', device, app]);
-        const name = exitCode === 0 ? stdout.trim().split('/').pop()?.replace(/\.app$/, '') : undefined;
-        if (name) return quiet(`process == "${name.replace(/["\\]/g, '')}"`);
+      const args = (process: string): string[] =>
+        [`(${process}) AND (senderImagePath CONTAINS "/Bundle/Application/" OR messageType == error OR messageType == fault)`];
+      if (app === ALL_APPS) return { app, args: args('processImagePath CONTAINS "/Bundle/Application/"') };
+      const { stdout, exitCode } = await ctx.processes.exec('xcrun', ['simctl', 'get_app_container', device, app]);
+      const bundle = exitCode === 0 ? stdout.trim().split('/').pop()?.replace(/["\\]/g, '') : undefined;
+      // Matching the bundle folder also covers the app's own extensions.
+      return bundle ? { app, args: args(`processImagePath CONTAINS "/${bundle}/"`) } : { app, missing: `${app} is not installed on this simulator` };
+    };
+
+    const simulatorHistory = async (id: string, device: string, predicate: string): Promise<void> => {
+      try {
+        const { stdout } = await ctx.processes.exec('xcrun', [
+          'simctl', 'spawn', device, 'log', 'show', '--last', '5m', '--style', 'compact', '--info', '--predicate', predicate,
+        ], { timeoutMs: 20_000 });
+        for (const line of stdout.split('\n').filter((line) => /^\d{4}-\d\d-\d\d /.test(line)).slice(-300)) {
+          append(id, line, unifiedLevel(line) ?? 'info');
+        }
+      } catch (error) {
+        ctx.logger.debug(`simulator log history unavailable: ${String(error)}`);
       }
-      return quiet('processImagePath CONTAINS "/Bundle/Application/"');
     };
 
     ctx.registerRpc('logs.attach', {
       inputSchema: z.object({
         source: z.enum(LOG_SOURCE),
-        /** Bundle id / package; defaults to the app in the current project. */
-        app: z.string().regex(/^[\w.-]+$/).optional(),
+        /** Bundle id / package, or `*` for every app; defaults to the app in the current project. */
+        app: z.string().regex(/^(\*|[\w.-]+)$/).optional(),
         pid: z.string().regex(/^\d+$/).optional(),
         /** adb serial or simulator UDID; defaults to the first booted one. */
         device: z.string().optional(),
@@ -214,13 +231,17 @@ export default definePlugin({
           const target = !native ? undefined
             : device ?? (source === 'android' ? await androidSerials() : await bootedSimulators())[0];
           if (native && !target) return fail(source === 'android' ? 'No Android device is running' : 'No iOS simulator is booted');
-          const appId = native ? app ?? await projectAppId(ctx, source) : undefined;
+          const defaultApp = native ? await projectAppId(ctx, source) : undefined;
+          const wanted = native ? app ?? defaultApp ?? ALL_APPS : undefined;
+          let stream: AppStream | undefined;
+          if (native && !pid) stream = source === 'android' ? await logcatFilter(target!, wanted!) : await simulatorFilter(target!, wanted!);
+          const appId = stream?.app ?? wanted;
 
           const key = [source, target, appId, pid].join('|');
           const shared = [...sessions.values()].find((session) => session.key === key);
           if (shared) {
             shared.holders += 1;
-            return { sessionId: shared.id, started: true, message: `${source} logs already attached` };
+            return { sessionId: shared.id, started: true, message: `${source} logs already attached`, app: appId, defaultApp };
           }
           const id = `${source}-${++sessionCount}`;
           const session: Session = { id, source, key, holders: 1 };
@@ -230,20 +251,29 @@ export default definePlugin({
             const attach = ctx.getRpc?.('network.attach');
             const result = await attach?.handler(attach.inputSchema.parse({})) as { attached: boolean; message: string } | undefined;
             if (result && !result.attached) return fail(result.message);
-          } else if (source === 'android') {
-            const filter = await logcatFilter(target!, appId, pid);
-            session.processId = `logcat:${id}`;
-            await ctx.processes.spawn(session.processId, 'adb', ['-s', target!, 'logcat', '-v', 'threadtime', '-T', '200', ...filter]);
-          } else if (source === 'ios') {
-            const predicate = await simulatorPredicate(target!, appId);
-            session.processId = `simlog:${id}`;
-            await ctx.processes.spawn(session.processId, 'xcrun', [
-              'simctl', 'spawn', target!, 'log', 'stream', '--style', 'compact', '--level', 'info', '--predicate', predicate,
-            ]);
+          } else {
+            // Set even when nothing is spawned, so the notice below lands in this session.
+            session.processId = `${source === 'android' ? 'logcat' : 'simlog'}:${id}`;
+            if (stream?.missing) {
+              append(session.processId, `${stream.missing}. Install it, or filter by another app.`, 'warn');
+            } else if (source === 'android') {
+              const filter = pid ? [`--pid=${pid}`] : stream!.args!;
+              // `-T` counts lines of the whole device before filtering, which can leave one app with nothing.
+              const tail = filter.some((arg) => /^--(uid|pid)=/.test(arg)) ? [] : ['-T', '200'];
+              await ctx.processes.spawn(session.processId, 'adb', ['-s', target!, 'logcat', '-v', 'threadtime', ...tail, ...filter]);
+            } else {
+              const predicate = stream?.args?.[0] ?? `processID == ${pid}`;
+              // `log stream` starts empty, so show what the app said in the last few minutes first.
+              await simulatorHistory(session.processId, target!, predicate);
+              await ctx.processes.spawn(session.processId, 'xcrun', [
+                'simctl', 'spawn', target!, 'log', 'stream', '--style', 'compact', '--level', 'info', '--predicate', predicate,
+              ]);
+            }
           }
 
           sessions.set(id, session);
-          return { sessionId: id, started: true, message: `${source} logs attached${appId ? ` for ${appId}` : ''}` };
+          const scope = !appId ? '' : appId === ALL_APPS ? ' for all apps' : ` for ${appId}`;
+          return { sessionId: id, started: true, message: stream?.missing ?? `${source} logs attached${scope}`, app: appId, defaultApp };
         } catch (error) {
           return fail(String(error));
         }
