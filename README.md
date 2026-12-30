@@ -1,4 +1,9 @@
-# rnctl
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+    <img src="docs/images/logo-light.svg" alt="rnctl" width="260">
+  </picture>
+</h1>
 
 One mission control for React Native. Boot simulators and emulators, run Metro, stream unified native + JS logs, inspect network traffic and app storage, sample frame rate, tweak device state, run E2E flows — and expose all of it to AI coding agents over MCP. No Xcode or Android Studio required for day-to-day work.
 
