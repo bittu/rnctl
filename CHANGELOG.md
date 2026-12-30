@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 — unreleased
+## 0.4.0 — 2026-12-30
 
 ### Added
 - Open React Native DevTools from the dashboards.
