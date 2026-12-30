@@ -23,3 +23,5 @@ jobs:
       - run: pnpm build
       - run: pnpm typecheck
       - run: pnpm test
+      # Packing and a dry-run publish catch a broken release before a tag does.
+      - run: DRY_RUN=1 sh scripts/publish.sh

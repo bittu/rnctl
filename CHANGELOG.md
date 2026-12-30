@@ -8,6 +8,9 @@
 - GPS routes on iOS simulators and Android emulators.
 - Plugin dashboard panels and MCP tools, with a Plugins section in both dashboards.
 - Release workflow using npm trusted publishing.
+- Stop, uninstall and delete from both dashboards.
+- An app filter on native logs: it starts on the project's app and can be changed, set to `*` for all apps, or reset.
+- Request headers and response body in the terminal dashboard's network view.
 
 ### Security
 - The daemon requires a per-run token and rejects non-loopback origins and hosts. Previously any web page could read and write files through it.
@@ -22,6 +25,10 @@
 - E2E artifacts are written to `.rnctl/e2e/`.
 
 ### Fixed
+- Device actions in the terminal dashboard no longer reach a device hidden by the platform filter.
+- Android shutdown waits for the emulator to exit, so it can be booted again straight away.
+- Deleting a storage key in the web dashboard asks for confirmation.
+- JSON response bodies no longer show as binary.
 - Terminal dashboard: storage sources and entries open with Enter, footers show the keys for the current screen, and network requests are reachable from the keyboard.
 - Log rows no longer repeat the date and process id; iOS app logs drop Apple framework chatter; colour codes and React Native's inspector notice are removed from JS output.
 - Device lists show the iOS version, with running devices first.
