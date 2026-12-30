@@ -37,6 +37,7 @@ export default function TweaksSection(): ReactNode {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lat, setLat] = useState('37.7749');
   const [lon, setLon] = useState('-122.4194');
+  const [route, setRoute] = useState('');
   const [network, setNetwork] = useState<string>('lte');
   const [battery, setBattery] = useState('50');
   const [bundleId, setBundleId] = useState('');
@@ -116,6 +117,12 @@ export default function TweaksSection(): ReactNode {
     void invoke('tweaks.location.set', { id: selected?.id, platform: selected?.platform, ...value }, 'Location');
   };
 
+  const driveRoute = (): void => {
+    const points = route.split(/[\n;]/).map((line) => line.trim()).filter(Boolean)
+      .map((line) => line.split(',').map(Number)).map(([latitude, longitude]) => ({ lat: latitude, lon: longitude }));
+    void invoke('tweaks.location.route', { id: selected?.id, platform: selected?.platform, points }, 'Route');
+  };
+
   const sendPush = (): void => {
     let parsed: unknown;
     try { parsed = JSON.parse(payload); } catch { parsed = null; }
@@ -180,6 +187,9 @@ export default function TweaksSection(): ReactNode {
                     <input className={inputClass} aria-label="Longitude" value={lon} onChange={(event) => setLon(event.target.value)} placeholder="longitude" />
                     <Btn disabled={busy || gate('location') !== null} onClick={applyLocation}>Set</Btn>
                   </div>
+                  <textarea className={`${inputClass} mt-2 h-16 w-full`} aria-label="Route waypoints" value={route}
+                    onChange={(event) => setRoute(event.target.value)} placeholder={'Route: one latitude,longitude per line'} />
+                  <Btn disabled={busy || gate('location') !== null || route.trim().split(/[\n;]/).length < 2} onClick={driveRoute}>Drive route</Btn>
                   {gate('location') && <p className="mt-1 text-[11px] text-warn">{gate('location')}</p>}
                 </section>
 

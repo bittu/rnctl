@@ -1,28 +1,30 @@
-import { readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import { join } from 'node:path';
 import { daemonMessageSchema, type EventListener } from '@rnctl/sdk';
 import WebSocket from 'ws';
+import { readDaemonState } from './daemon-state.js';
 
-/** Reads the port written by the daemon at startup. */
-export function readDaemonPort(): number | undefined {
-  try {
-    const parsed = JSON.parse(readFileSync(join(homedir(), '.rnctl', 'daemon.json'), 'utf8')) as { port?: number };
-    return typeof parsed.port === 'number' ? parsed.port : undefined;
-  } catch {
-    return undefined;
-  }
+export interface DaemonAddress {
+  port: number;
+  token: string;
 }
 
 export class RpcClient {
   private sequence = 0;
+  private closed = false;
   private readonly pending = new Map<string | number, {
     resolve: (value: unknown) => void;
     reject: (error: Error) => void;
   }>();
   private readonly listeners = new Map<string, Set<EventListener<unknown>>>();
+  private readonly closeListeners = new Set<() => void>();
 
   private constructor(private readonly socket: WebSocket) {
+    socket.on('error', () => socket.terminate());
+    socket.on('close', () => {
+      this.closed = true;
+      for (const { reject } of this.pending.values()) reject(new Error('rnctl daemon connection closed'));
+      this.pending.clear();
+      for (const listener of this.closeListeners) listener();
+    });
     socket.on('message', (raw) => {
       const message = daemonMessageSchema.parse(JSON.parse(raw.toString()));
       if (message.type === 'event') {
@@ -37,9 +39,10 @@ export class RpcClient {
     });
   }
 
-  static async connect(port = readDaemonPort()): Promise<RpcClient> {
-    if (port === undefined) throw new Error('No rnctl daemon found. Start one with `rnctl` first.');
-    const socket = new WebSocket(`ws://127.0.0.1:${port}`);
+  /** Connects to the given daemon, or to the one serving the current project. */
+  static async connect(address: DaemonAddress | undefined = readDaemonState()): Promise<RpcClient> {
+    if (!address) throw new Error('No rnctl daemon is running for this project. Start one with `rnctl`.');
+    const socket = new WebSocket(`ws://127.0.0.1:${address.port}/?token=${address.token}`);
     await new Promise<void>((resolve, reject) => {
       socket.once('open', resolve);
       socket.once('error', reject);
@@ -48,6 +51,7 @@ export class RpcClient {
   }
 
   call<T>(method: string, params: unknown = {}): Promise<T> {
+    if (this.closed) return Promise.reject(new Error('rnctl daemon connection closed'));
     const id = ++this.sequence;
     return new Promise<T>((resolve, reject) => {
       this.pending.set(id, {
@@ -63,6 +67,11 @@ export class RpcClient {
     set.add(listener as EventListener<unknown>);
     this.listeners.set(topic, set);
     return () => { set.delete(listener as EventListener<unknown>); };
+  }
+
+  onClose(listener: () => void): () => void {
+    this.closeListeners.add(listener);
+    return () => { this.closeListeners.delete(listener); };
   }
 
   close(): void {

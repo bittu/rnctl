@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { parseAdb, parseAvds, parseSimctl } from './index.js';
+import plugin, { parseAdb, parseAvds, parseSimctl, newestPhoneImage } from './index.js';
 
 const simctlJson = JSON.stringify({
   devices: {
@@ -24,6 +24,22 @@ describe('device parsers', () => {
   it('parses simctl JSON and skips unavailable devices', () => {
     expect(parseSimctl(simctlJson)).toEqual([
       { id: 'IOS-1', name: 'iPhone 16', platform: 'ios', state: 'booted' },
+    ]);
+  });
+
+  it('lists a running emulator once, under its AVD name', async () => {
+    const { ctx, rpcs, exec } = setupActions();
+    exec.mockImplementation(async (_command: string, args?: string[]) => {
+      if (args?.[0] === '-list-avds') return { stdout: 'Pixel_9\nPixel_Tablet\n', stderr: '', exitCode: 0 };
+      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
+      return { stdout: '{}', stderr: '', exitCode: 0 };
+    });
+    await plugin.setup(ctx);
+    const { devices } = await rpcs.get('devices.list')!.handler({}) as { devices: Array<{ id: string; name: string; state: string }> };
+    expect(devices.map((device) => [device.id, device.name, device.state])).toEqual([
+      ['emulator-5554', 'Pixel_9', 'booted'],
+      ['Pixel_Tablet', 'Pixel_Tablet', 'shutdown'],
     ]);
   });
 
@@ -63,7 +79,9 @@ describe('device actions', () => {
   it('boots an Android AVD through the process gateway', async () => {
     const { ctx, rpcs, exec, spawn, emit } = setupActions();
     exec.mockImplementation(async (command: string, args?: string[]) => {
-      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.[0] === '-list-avds') return { stdout: 'Pixel_9\n', stderr: '', exitCode: 0 };
+      // Nothing is attached until the emulator has been spawned.
+      if (args?.[0] === 'devices') return { stdout: spawn.mock.calls.length ? 'List of devices attached\nemulator-5554\tdevice\n' : 'List of devices attached\n', stderr: '', exitCode: 0 };
       if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
       if (args?.includes('getprop')) return { stdout: '1\n', stderr: '', exitCode: 0 };
       return { stdout: '', stderr: '', exitCode: 0 };
@@ -71,26 +89,37 @@ describe('device actions', () => {
     await plugin.setup(ctx);
     const result = await rpcs.get('devices.boot')!.handler({ id: 'Pixel_9', platform: 'android' });
     expect(result).toEqual({ ok: true, message: 'Emulator booted (emulator-5554, pid 99)' });
-    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
-    expect(emit).toHaveBeenCalledWith('device:booted', { id: 'Pixel_9', deviceId: 'Pixel_9', platform: 'android' });
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9']);
+    expect(emit).toHaveBeenCalledWith('device:booted', { id: 'emulator-5554', deviceId: 'emulator-5554', platform: 'android' });
   });
 
   it('cold boots, erases, creates and reverses ports for Android', async () => {
     const { ctx, rpcs, exec, spawn } = setupActions();
     await plugin.setup(ctx);
 
+    let killed = false;
     exec.mockImplementation(async (command: string, args?: string[]) => {
-      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.includes('kill')) killed = true;
+      const gone = killed && !spawn.mock.calls.length;
+      if (args?.[0] === 'devices') return { stdout: gone ? 'List of devices attached\n' : 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
       if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
       if (args?.includes('getprop')) return { stdout: '1\n', stderr: '', exitCode: 0 };
       return { stdout: '', stderr: '', exitCode: 0 };
     });
     expect(await rpcs.get('devices.coldBoot')!.handler({ id: 'Pixel_9', platform: 'android' }))
       .toMatchObject({ ok: true, message: expect.stringContaining('Cold boot completed') });
-    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'emu', 'kill']);
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-no-snapshot-load']);
 
+    // A booted phone has no AVD to wipe.
+    expect(await rpcs.get('devices.erase')!.handler({ id: 'R58M12345', platform: 'android' }))
+      .toMatchObject({ ok: false, message: expect.stringContaining('Only emulators') });
+
+    spawn.mockClear();
+    killed = false;
     expect(await rpcs.get('devices.erase')!.handler({ id: 'emulator-5554', platform: 'android' }))
-      .toMatchObject({ ok: false, message: expect.stringContaining('not supported') });
+      .toMatchObject({ ok: true, message: expect.stringContaining('Erased') });
+    expect(spawn).toHaveBeenCalledWith('emulator:Pixel_9', 'emulator', ['-avd', 'Pixel_9', '-wipe-data', '-no-snapshot-load']);
 
     const sdk = mkdtempSync(join(tmpdir(), 'rnctl-sdk-'));
     mkdirSync(join(sdk, 'system-images', 'android-35', 'google_apis', 'x86_64'), { recursive: true });
@@ -126,10 +155,10 @@ describe('device actions', () => {
     expect(emit).toHaveBeenCalledWith('device:shutdown', {
       id: 'emulator-5554', deviceId: 'emulator-5554', platform: 'android',
     });
-    expect(exec).toHaveBeenNthCalledWith(1, 'adb', ['-s', 'emulator-5554', 'emu', 'kill']);
-    expect(exec).toHaveBeenNthCalledWith(2, 'adb', ['-s', 'emulator-5554', 'install', '-r', '/tmp/app.apk']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'emu', 'kill']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'install', '-r', '/tmp/app.apk']);
     expect(exec).toHaveBeenCalledWith('adb', [
-      '-s', 'emulator-5554', 'shell', 'am', 'start', '-n', 'com.example/.MainActivity',
+      '-s', 'emulator-5554', 'shell', 'am', 'start', '-n', "'com.example/.MainActivity'",
     ]);
   });
 
@@ -202,7 +231,9 @@ describe('device actions', () => {
 
   it('reports failures from the process gateway', async () => {
     const { ctx, rpcs, exec } = setupActions();
-    exec.mockResolvedValueOnce({ stdout: '', stderr: 'error: device offline', exitCode: 1 });
+    exec.mockImplementation(async (_command: string, args?: string[]) => args?.includes('kill')
+      ? { stdout: '', stderr: 'error: device offline', exitCode: 1 }
+      : { stdout: '', stderr: '', exitCode: 0 });
     await plugin.setup(ctx);
     const result = await rpcs.get('devices.shutdown')!.handler({ id: 'offline', platform: 'android' });
     expect(result).toEqual({ ok: false, message: 'error: device offline' });
@@ -229,5 +260,19 @@ describe('plugin-devices', () => {
     const result = await rpc!.handler({});
     expect(result).toHaveProperty('devices');
     expect(Array.isArray((result as { devices: unknown[] }).devices)).toBe(true);
+  });
+});
+
+describe('newestPhoneImage', () => {
+  it('takes the newest API level with a phone image', () => {
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-images-'));
+    try {
+      for (const image of ['android-29/google_apis', 'android-35/google_apis', 'android-35/google_apis_playstore', 'android-36/android-tv']) {
+        mkdirSync(join(root, image, 'arm64-v8a'), { recursive: true });
+      }
+      expect(newestPhoneImage(root, 'arm64')).toBe('system-images;android-35;google_apis_playstore;arm64-v8a');
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

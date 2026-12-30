@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.4.0 — unreleased
+
+### Added
+- Open React Native DevTools from the dashboards.
+- Erase Android emulators.
+- GPS routes on iOS simulators and Android emulators.
+- Plugin dashboard panels and MCP tools, with a Plugins section in both dashboards.
+- Release workflow using npm trusted publishing.
+
+### Security
+- The daemon requires a per-run token and rejects non-loopback origins and hosts. Previously any web page could read and write files through it.
+- Storage reads and writes are confined to the selected app's container.
+- `rnctl mcp --http` requires a bearer token.
+
+### Changed
+- Every package now requires Node 26.4+.
+- One background daemon per project, with a new `rnctl stop` command.
+- Android emulators use quick boot, falling back to a cold boot. A running emulator appears once, not twice.
+- `perf` reports `frames` in place of the estimated `uiFps`.
+- E2E artifacts are written to `.rnctl/e2e/`.
+
+### Fixed
+- Local plugins can import `@rnctl/sdk` without the app installing it.
+- Scaffolded plugins typecheck and build.
+- Creating an Android emulator picks the newest phone image and a Pixel profile.
+- Running a command no longer creates `.rnctl/` in the current folder.
+- The network inspector steps aside when another debugger takes over.
+- Logs: Android severity levels, app-only filtering and JavaScript `console` output (React Native 0.77+).
+- Storage: recent SQLite writes (WAL) are visible, writes that fail are reported, Android MMKV works, and MMKV numbers and booleans keep their type.
+- Crash reports on both platforms; iOS crashes were always empty.
+- Metro uses the project's own CLI and reports start and build failures. Reload and dev menu work on both platforms.
+- Android cold boot, dark mode, screen recording cleanup and commands with several devices attached.
+- Missing tools are reported as errors, not as successful starts.
+
 ## 0.3.2 — 2026-12-28
 
 - Restore the Node engine floor to `>=26.4.0`. The terminal dashboard renders with OpenTUI, which requires Node 26.4+ and fails to load below it; 0.3.1's `>=24.0.0` floor was wrong and made `npx @rnctl/cli` fail on older Node. Use the repo's `.nvmrc` (26.13.1).

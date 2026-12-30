@@ -147,7 +147,7 @@ export default function PerfSection(): ReactNode {
               </span>
             )}
           </div>
-          <p className="mt-1 text-[11px] text-muted">FPS is Android only; CPU/memory read from the device or host process.</p>
+          <p className="mt-1 text-[11px] text-muted">Frame sampling is Android only; CPU/memory read from the device or host process.</p>
           <div className="mt-3 max-h-52 overflow-auto rounded border border-line">
             {samples.length === 0 ? (
               <p className="p-4 text-center text-xs text-muted">No samples yet.</p>
@@ -155,7 +155,7 @@ export default function PerfSection(): ReactNode {
               <table className="w-full border-collapse text-left font-mono text-xs">
                 <thead className="sticky top-0 bg-surface text-muted">
                   <tr className="border-b border-line">
-                    <th className="px-3 py-2 font-normal">time</th><th className="px-3 py-2 font-normal">fps</th>
+                    <th className="px-3 py-2 font-normal">time</th><th className="px-3 py-2 font-normal">frames</th>
                     <th className="px-3 py-2 font-normal">janky</th><th className="px-3 py-2 font-normal">p90</th><th className="px-3 py-2 font-normal">p95</th>
                   </tr>
                 </thead>
@@ -163,7 +163,7 @@ export default function PerfSection(): ReactNode {
                   {samples.map((sample) => (
                     <tr key={sample.id} className="border-b border-line/50">
                       <td className="px-3 py-1.5 text-muted">{clock(sample.timestamp)}</td>
-                      <td className="px-3 py-1.5 text-accent">{sample.uiFps ?? '—'}</td>
+                      <td className="px-3 py-1.5 text-accent">{sample.frames ?? '—'}</td>
                       <td className="px-3 py-1.5 text-warn">{sample.jankyPct === undefined ? '—' : `${sample.jankyPct}%`}</td>
                       <td className="px-3 py-1.5 text-inktext">{sample.p90Ms ?? '—'}</td>
                       <td className="px-3 py-1.5 text-inktext">{sample.p95Ms ?? '—'}</td>

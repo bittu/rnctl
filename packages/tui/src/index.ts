@@ -9,6 +9,7 @@
  * i environment · broadcast: r/d/t · tweaks: ↑↓ target, letter actions ·
  * e2e: m/t framework, ↑↓ flow, Enter run, x cancel · q/Ctrl+C quit.
  */
+import { PluginsScreen } from './plugins.js';
 import {
   createCliRenderer,
   createTextAttributes,
@@ -22,7 +23,7 @@ import type { DeviceInfo, LogEntry, ProcessExit } from '@rnctl/sdk';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Tone = 'accent' | 'good' | 'warn' | 'bad' | 'muted' | 'text';
-type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e';
+type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e' | 'plugins';
 type DeviceFilter = 'all' | 'ios' | 'android';
 type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
@@ -52,7 +53,9 @@ interface LogSession {
 }
 interface AttachResult { sessionId: string; started: boolean; message: string }
 interface NetworkStatus { available: boolean; reason?: string; targets: number; attached: boolean }
-interface StorageApp { id: string; platform: Platform }
+interface StorageApp { id: string; platform: Platform; device: string }
+/** The same bundle id can exist on both platforms and on several devices. */
+const appKey = (app: StorageApp): string => `${app.platform}:${app.device}:${app.id}`;
 type StorageKind = 'asyncstorage-json' | 'asyncstorage-sqlite' | 'sqlite' | 'mmkv';
 interface StorageSourceInfo { id: string; kind: StorageKind; path: string; available: boolean; reason?: string }
 interface StorageEntry { key: string; value: string }
@@ -71,7 +74,7 @@ interface FpsSample {
   timestamp: number;
   platform: 'android';
   app: string;
-  uiFps?: number;
+  frames?: number;
   jankyPct?: number;
   p90Ms?: number;
   p95Ms?: number;
@@ -114,7 +117,7 @@ interface E2eRun {
 }
 
 const TWEAK_ACTIONS: ReadonlyArray<{ id: TweakAction; label: string; key: string }> = [
-  { id: 'location', label: 'Location lat,lon', key: 'g' },
+  { id: 'location', label: 'Location or route', key: 'g' },
   { id: 'dark', label: 'Dark mode', key: 'd' },
   { id: 'light', label: 'Light mode', key: 'l' },
   { id: 'statusBar', label: 'Clean status bar', key: 's' },
@@ -161,6 +164,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'perf', label: 'Perf', key: '7' },
   { id: 'tweaks', label: 'Tweaks', key: '8' },
   { id: 'e2e', label: 'E2E', key: '9' },
+  { id: 'plugins', label: 'Plugins', key: '0' },
 ];
 
 /** Flat, neutral near-black palette: every surface is a shade of grey, not blue. */
@@ -579,7 +583,7 @@ function metroAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onRestart, onReload, onMenu }: {
+function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onRestart, onReload, onMenu, onDevTools }: {
   metro: { status: MetroStatus; pid?: number };
   scripts: ProjectInfo['scripts'];
   selectedScript: string | null;
@@ -594,6 +598,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
   onRestart: () => void;
   onReload: () => void;
   onMenu: () => void;
+  onDevTools: () => void;
 }): ReactNode {
   const tone: Tone = metro.status === 'running' ? 'good' : metro.status === 'stopped' ? 'bad' : 'warn';
   const glyph = metro.status === 'running' ? '●' : metro.status === 'stopped' ? '○' : '◐';
@@ -618,6 +623,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
         metroAction('Restart', 'warn', onRestart),
         metroAction('Reload', 'accent', onReload),
         metroAction('Dev menu', 'warn', onMenu),
+        metroAction('j DevTools', 'accent', onDevTools),
       ),
       t('Project scripts', { fg: C.muted, bold: true }),
       scripts.length === 0
@@ -754,11 +760,11 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
       : apps.length === 0
         ? [t('No apps found on booted devices.', { fg: C.muted, dim: true })]
         : apps.map((app) => row(
-          `app-${app.id}`,
-          app.id === appId ? '▸' : ' ',
+          `app-${appKey(app)}`,
+          appKey(app) === appId ? '▸' : ' ',
           app.id,
           app.platform === 'ios' ? 'iOS' : 'AND',
-          app.id === appId,
+          appKey(app) === appId,
           'text',
           () => onSelectApp(app),
         ))
@@ -847,7 +853,7 @@ function PerfScreen({ crashes, selectedCrashId, symbolicated, fpsApp, fpsStarted
     'box',
     { key: sample.id, flexDirection: 'row', gap: 1, height: 1, flexShrink: 0 },
     t(clock(sample.timestamp), { fg: C.muted, dim: true, shrink: true }),
-    t(`${Math.round(sample.uiFps ?? 0)}fps`, { fg: C.good, shrink: true }),
+    t(`${sample.frames ?? 0} frames`, { fg: C.good, shrink: true }),
     t(`jank ${sample.jankyPct === undefined ? '—' : `${Math.round(sample.jankyPct)}%`}`, { fg: C.warn, shrink: true }),
     t(`p95 ${sample.p95Ms === undefined ? '—' : `${Math.round(sample.p95Ms)}ms`}`, { fg: C.muted, shrink: true }),
   );
@@ -1224,6 +1230,7 @@ function SideMenu({ active, filter, counts, onScreen, onFilter }: {
     entry('perf', 'Perf', '7'),
     entry('tweaks', 'Tweaks', '8'),
     entry('e2e', 'E2E', '9'),
+    entry('plugins', 'Plugins', '0'),
   );
 }
 
@@ -1573,12 +1580,12 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const openStorageApp = (app: StorageApp): void => {
     setStorageStep(1);
-    setStorageApp(app.id);
+    setStorageApp(appKey(app));
     setStorageSources(undefined);
     setStorageSource(null);
     setStorageEntries([]);
     setStorageEntryKey(null);
-    void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform })
+    void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform, device: app.device })
       .then((result) => { if (mounted.current) setStorageSources(result.sources); })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.sources: ${reasonText(reason)}`, tone: 'bad' });
@@ -1590,7 +1597,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       setNotice({ text: source.reason ?? 'Storage source is unavailable', tone: 'warn' });
       return;
     }
-    const app = storageApps?.find((candidate) => candidate.id === storageApp);
+    const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
     if (!app) return;
     setStorageStep(2);
     setStorageSource(source.id);
@@ -1599,6 +1606,7 @@ function Dashboard({ client }: { client: RpcClient }) {
     void client.call<{ available: boolean; reason?: string; entries: StorageEntry[] }>('storage.read', {
       app: app.id,
       platform: app.platform,
+      device: app.device,
       source: source.id,
       kind: source.kind,
       limit: MAX_LOGS,
@@ -1631,13 +1639,14 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const submitStorageWrite = (): void => {
-    const app = storageApps?.find((candidate) => candidate.id === storageApp);
+    const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
     const source = storageSources?.find((candidate) => candidate.id === storageSource);
     const key = storageEntryKey;
     if (!app || !source || !key) { cancelStorageEdit(); return; }
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
       app: app.id,
       platform: app.platform,
+      device: app.device,
       source: source.id,
       kind: source.kind,
       key,
@@ -1656,6 +1665,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
           app: app.id,
           platform: app.platform,
+          device: app.device,
           source: source.id,
           kind: source.kind,
           limit: MAX_LOGS,
@@ -1706,7 +1716,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           setNotice({ text: status.reason ?? 'Network inspector is unavailable', tone: 'warn' });
           return;
         }
-        void client.call<{ attached: boolean; target?: string; message: string }>('network.attach', {})
+        void client.call<{ attached: boolean; target?: string; message: string }>('network.attach', { takeover: true })
           .then((result) => {
             if (!mounted.current) return;
             setNotice({ text: result.message || (result.attached ? 'Network attached' : 'Network attach failed'), tone: result.attached ? 'good' : 'bad' });
@@ -1744,16 +1754,12 @@ function Dashboard({ client }: { client: RpcClient }) {
       setNotice({ text: source.reason ?? `${source.label} is unavailable`, tone: 'warn' });
       return;
     }
-    if (source.id === 'android') {
-      startPrompt('logcatPid');
-      return;
-    }
     void client.call<AttachResult>('logs.attach', { source: source.id, pid: undefined })
       .then((result) => {
         if (!mounted.current) return;
         setNotice({ text: result.message || `${source.label}: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
         if (!result.started || !result.sessionId) return;
-        setSessions((current) => [...current, {
+        setSessions((current) => current.some((item) => item.sessionId === result.sessionId) ? current : [...current, {
           sessionId: result.sessionId,
           source: source.id,
           label: source.label,
@@ -1869,13 +1875,14 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  /** Fire an action and surface failures in the footer instead of crashing. */
+  /** Metro RPCs report refusal in the result, so a resolved call is not yet a success. */
   const invoke = (method: string, params: unknown, message: string, onDone?: () => void): void => {
-    void client.call(method, params)
-      .then(() => {
+    void client.call<{ sent?: boolean; started?: boolean; stopped?: boolean; message?: string } | undefined>(method, params)
+      .then((result) => {
         if (!mounted.current) return;
-        setNotice({ text: message, tone: 'good' });
-        onDone?.();
+        const ok = (result?.sent ?? result?.started ?? result?.stopped) !== false;
+        setNotice({ text: result?.message || message, tone: ok ? 'good' : 'bad' });
+        if (ok) onDone?.();
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `${method}: ${reasonText(reason)}`, tone: 'bad' });
@@ -1910,6 +1917,9 @@ function Dashboard({ client }: { client: RpcClient }) {
     };
 
     refreshDevices();
+    void client.call<{ running: boolean }>('metro.status')
+      .then((result) => { if (live) setMetro({ status: result.running ? 'running' : 'stopped' }); })
+      .catch((reason: unknown) => fail('metro.status', reason));
     void client.call<{ entries: LogEntry[] }>('logs.list', { limit: 100 })
       .then((result) => { if (live) setEntries(result.entries); })
       .catch((reason: unknown) => fail('logs.list', reason));
@@ -1923,7 +1933,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         if (!live) return;
         setEntries((current) => [...current.slice(-(MAX_LOGS - 1)), entry]);
         setSessions((current) => current.map((session) => {
-          const matches = (entry.source === 'metro' && (session.source === 'metro' || session.source === 'console'))
+          const matches = ((entry.source === 'metro' || entry.source === 'console') && session.source === entry.source)
             || entry.source === `logcat:${session.sessionId}`
             || entry.source === `simlog:${session.sessionId}`;
           return matches ? { ...session, entries: [...session.entries.slice(-(MAX_LOGS - 1)), entry] } : session;
@@ -1938,6 +1948,9 @@ function Dashboard({ client }: { client: RpcClient }) {
       client.on('device:list-updated', refreshDevices),
       client.on('device:booted', refreshDevices),
       client.on('device:shutdown', refreshDevices),
+      client.on<{ platform: string; ok: boolean }>('metro:build-finished', (event) => {
+        if (live) setNotice({ text: `${event.platform} build ${event.ok ? 'succeeded' : 'failed — see Logs'}`, tone: event.ok ? 'good' : 'bad' });
+      }),
       client.on<ProcessExit>('process:exit', (event) => {
         if (live && event.id === 'metro') setMetro({ status: 'stopped' });
       }),
@@ -2130,7 +2143,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           if (!mounted.current) return;
           setNotice({ text: result.message || `Android: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
           if (!result.started || !result.sessionId) return;
-          setSessions((current) => [...current, {
+          setSessions((current) => current.some((item) => item.sessionId === result.sessionId) ? current : [...current, {
             sessionId: result.sessionId,
             source: 'android',
             label: 'Android app',
@@ -2157,7 +2170,15 @@ function Dashboard({ client }: { client: RpcClient }) {
         : prompt === 'tweakNetwork' ? 'network' : 'push';
       const label = TWEAK_ACTIONS.find((item) => item.id === action)?.label ?? action;
       const base = { id: target.id, platform: target.platform };
-      if (prompt === 'tweakLocation') {
+      if (prompt === 'tweakLocation' && value.includes(';')) {
+        // Several `lat,lon` pairs separated by `;` drive a route.
+        const points = value.split(';').map((pair) => pair.split(',').map(Number)).map(([lat, lon]) => ({ lat, lon }));
+        if (points.some(({ lat, lon }) => !Number.isFinite(lat) || !Number.isFinite(lon))) {
+          setNotice({ text: 'Route format: lat,lon; lat,lon', tone: 'warn' });
+          return;
+        }
+        invokeTweak('tweaks.location.route', { ...base, points }, 'Route', target);
+      } else if (prompt === 'tweakLocation') {
         const match = /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/.exec(value);
         const lat = match ? Number(match[1]) : NaN;
         const lon = match ? Number(match[2]) : NaN;
@@ -2291,11 +2312,13 @@ function Dashboard({ client }: { client: RpcClient }) {
       return;
     }
     if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); return; }
-    if (/^[1-9]$/.test(name)) {
+    if (/^[0-9]$/.test(name)) {
       key.preventDefault();
-      setActive(SCREENS[Number(name) - 1]!.id);
+      setActive(SCREENS.find((screen) => screen.key === name)!.id);
       return;
     }
+    // Plugin panels own every other key on their screen.
+    if (active === 'plugins') return;
     if (active === 'tweaks') {
       if (name === 'up' || name === 'down') {
         key.preventDefault();
@@ -2399,7 +2422,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           const next = Math.max(0, Math.min(items.length - 1, (index < 0 ? 0 : index) + dir));
           select(items[next]!);
         };
-        if (storageStep === 0) move(storageApps ?? [], storageApps?.find((app) => app.id === storageApp) ?? null, (item) => item.id, (item) => setStorageApp(item.id));
+        if (storageStep === 0) move(storageApps ?? [], storageApps?.find((app) => appKey(app) === storageApp) ?? null, appKey, (item) => setStorageApp(appKey(item)));
         else if (storageStep === 1) move(storageSources ?? [], storageSources?.find((source) => source.id === storageSource) ?? null, (item) => item.id, (item) => setStorageSource(item.id));
         else move(storageEntries, storageEntries.find((entry) => entry.key === storageEntryKey) ?? null, (item) => item.key, (item) => setStorageEntryKey(item.key));
       } else if (active === 'perf' && perfCrashes && perfCrashes.length > 0) {
@@ -2416,7 +2439,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       else if (active === 'storage') {
         key.preventDefault();
         if (storageStep === 0) {
-          const app = storageApps?.find((candidate) => candidate.id === storageApp);
+          const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
           if (app) openStorageApp(app);
         } else if (storageStep === 1) {
           const source = storageSources?.find((candidate) => candidate.id === storageSource);
@@ -2457,6 +2480,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 's': invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })); break;
       case 't': invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })); break;
       case 'x': invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })); break;
+      case 'j': invoke('metro.openDevTools', selectedDevice ? { name: selectedDevice.name } : {}, 'Opening DevTools'); break;
       case 'c': clearLogs(); break;
       default: break;
     }
@@ -2503,6 +2527,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onRestart: () => invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })),
         onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
         onMenu: () => invoke('metro.devMenu', selectedDevice ? { device: selectedDevice.id, platform: selectedDevice.platform } : {}, `Dev menu → ${target}`),
+        onDevTools: () => invoke('metro.openDevTools', selectedDevice ? { name: selectedDevice.name } : {}, 'Opening DevTools'),
       });
       break;
     case 'environment':
@@ -2535,7 +2560,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         prompt,
         promptValue,
         confirmWrite,
-        onSelectApp: (app) => { setStorageApp(app.id); openStorageApp(app); },
+        onSelectApp: (app) => { setStorageApp(appKey(app)); openStorageApp(app); },
         onSelectSource: (source) => { setStorageSource(source.id); openStorageSource(source); },
         onSelectEntry: startStorageEdit,
       });
@@ -2570,6 +2595,9 @@ function Dashboard({ client }: { client: RpcClient }) {
         },
         onAction: runTweakAction,
       });
+      break;
+    case 'plugins':
+      screen = createElement(PluginsScreen, { client, colors: C, frame: panel });
       break;
     case 'e2e':
       screen = createElement(E2eScreen, {
@@ -2743,6 +2771,8 @@ export async function renderDashboard(client?: RpcClient): Promise<void> {
     // Paint the whole canvas near-black; the root box alone can leave gaps in its layout area.
     renderer = await createCliRenderer({ exitOnCtrlC: true, backgroundColor: C.root, onDestroy: () => done() });
     root = createRoot(renderer);
+    // If the daemon stops there is nothing left to control; leave the terminal cleanly.
+    rpc.onClose(() => renderer?.destroy());
     root.render(createElement(Dashboard, { client: rpc }));
     await closed;
   } catch (error) {

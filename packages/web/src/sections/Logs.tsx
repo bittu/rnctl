@@ -18,7 +18,7 @@ const LEVEL_CLASS: Record<LogLevel, string> = {
 const LEVEL_ORDER: Record<LogLevel, number> = { debug: 0, info: 1, warn: 2, error: 3 };
 
 function matchesSession(entry: LogEntry, pane: Pane): boolean {
-  if (pane.sourceId === 'metro' || pane.sourceId === 'console') return entry.source === 'metro';
+  if (pane.sourceId === 'metro' || pane.sourceId === 'console') return entry.source === pane.sourceId;
   if (pane.sourceId === 'android') return entry.source === `logcat:${pane.sessionId}`;
   if (pane.sourceId === 'ios') return entry.source === `simlog:${pane.sessionId}`;
   return false;
@@ -74,7 +74,7 @@ export default function LogsSection(): ReactNode {
       .then((result) => {
         notify(result.message, result.started ? 'good' : 'warn');
         if (!result.started || !result.sessionId) return;
-        setPanes((current) => [...current, {
+        setPanes((current) => current.some((pane) => pane.sessionId === result.sessionId) ? current : [...current, {
           key: result.sessionId, label: source.label, sourceId: source.id as Pane['sourceId'],
           sessionId: result.sessionId, level: '', regex: '',
         }]);
@@ -120,7 +120,7 @@ export default function LogsSection(): ReactNode {
 
   const toggleNetwork = (): void => {
     const method = networkStatus?.attached ? 'network.detach' : 'network.attach';
-    const params = networkStatus?.attached ? {} : { port: 8081 };
+    const params = networkStatus?.attached ? {} : { port: 8081, takeover: true };
     void client.call<{ attached?: boolean; detached?: boolean; message?: string }>(method, params)
       .then((outcome) => {
         setNetworkStatus((current) => current ? {

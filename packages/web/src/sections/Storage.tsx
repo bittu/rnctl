@@ -31,7 +31,7 @@ export default function StorageSection(): ReactNode {
     setEntries([]);
     setSelectedKey(null);
     setMessage(null);
-    void client.call<{ sources: StorageSource[] }>('storage.sources', { app: next.id, platform: next.platform })
+    void client.call<{ sources: StorageSource[] }>('storage.sources', { app: next.id, platform: next.platform, device: next.device })
       .then((result) => setSources(result.sources))
       .catch((reason: unknown) => { notify(`storage.sources: ${reasonText(reason)}`, 'bad'); setSources([]); });
   };
@@ -47,7 +47,7 @@ export default function StorageSection(): ReactNode {
     setSelectedKey(null);
     setMessage(null);
     void client.call<{ available: boolean; reason?: string; entries: StorageEntry[] }>('storage.read', {
-      app: app.id, platform: app.platform, source: next.id, kind: next.kind, limit: 200, cryptKey: cryptKey || undefined,
+      app: app.id, platform: app.platform, device: app.device, source: next.id, kind: next.kind, limit: 200, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
         if (!result.available) {
@@ -72,7 +72,7 @@ export default function StorageSection(): ReactNode {
     if (!app || !source || !selectedKey) return;
     setBusy(true);
     void client.call<{ deleted: boolean; reason?: string }>('storage.delete', {
-      app: app.id, platform: app.platform, source: source.id, kind: source.kind,
+      app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind,
       key: selectedKey, confirm: true, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
@@ -82,7 +82,7 @@ export default function StorageSection(): ReactNode {
         if (!result.deleted) return;
         setSelectedKey(null);
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
-          app: app.id, platform: app.platform, source: source.id, kind: source.kind, limit: 200, terminate: false,
+          app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind, limit: 200, terminate: false,
         }).then((r) => { if (r.available) setEntries(r.entries); }).catch(() => { /* delete result already reported */ });
       })
       .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.delete: ${reasonText(reason)}`, 'bad'); })
@@ -93,7 +93,7 @@ export default function StorageSection(): ReactNode {
     if (!app || !source || !selectedKey) return;
     setBusy(true);
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
-      app: app.id, platform: app.platform, source: source.id, kind: source.kind,
+      app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind,
       key: selectedKey, value: draft, confirm: true, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
@@ -104,7 +104,7 @@ export default function StorageSection(): ReactNode {
         notify(text, result.written ? 'good' : 'bad');
         if (!result.written) return;
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
-          app: app.id, platform: app.platform, source: source.id, kind: source.kind, limit: 200, terminate: false,
+          app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind, limit: 200, terminate: false,
         }).then((r) => { if (r.available) setEntries(r.entries); }).catch(() => { /* write result already reported */ });
       })
       .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.write: ${reasonText(reason)}`, 'bad'); })
@@ -123,8 +123,8 @@ export default function StorageSection(): ReactNode {
           ) : (
             <div className="mb-6 max-h-52 space-y-1 overflow-auto">
               {apps.map((item) => (
-                <button key={`${item.platform}-${item.id}`} type="button" onClick={() => openApp(item)}
-                  className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${app?.id === item.id ? 'bg-raised' : 'hover:bg-surface'}`}>
+                <button key={`${item.platform}-${item.device}-${item.id}`} type="button" onClick={() => openApp(item)}
+                  className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${app === item ? 'bg-raised' : 'hover:bg-surface'}`}>
                   <Pill tone={item.platform === 'ios' ? 'accent' : 'good'}>{item.platform}</Pill>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-inktext">{item.id}</span>
                 </button>

@@ -19,7 +19,7 @@ export const commands = {
   iosStatusBar: (id: string, args: string[]) => ['simctl', 'status_bar', id, 'override', ...args],
   iosPush: (id: string, bundleId: string, payloadPath: string) => ['simctl', 'push', id, bundleId, payloadPath],
   androidGeo: (id: string, lat: number, lon: number) => ['emu', 'geo', 'fix', String(lon), String(lat)],
-  androidAppearance: (id: string, mode: 'dark' | 'light') => ['shell', 'settings', 'put', 'secure', 'ui_night_mode', mode === 'dark' ? '2' : '1'],
+  androidAppearance: (id: string, mode: 'dark' | 'light') => ['shell', 'cmd', 'uimode', 'night', mode === 'dark' ? 'yes' : 'no'],
   androidBattery: (id: string, level: number) => ['shell', 'dumpsys', 'battery', 'set', 'level', String(level)],
   androidNetwork: (id: string, profile: string) => ['emu', 'network', 'speed', profile],
   iosAirplane: (id: string, enabled: boolean) => enabled
@@ -36,9 +36,34 @@ export const commands = {
     if (what === 'airplane') return commands.androidAirplane(id, false);
     if (what === 'network') return ['emu', 'network', 'speed', 'full'];
     if (what === 'battery') return ['shell', 'dumpsys', 'battery', 'reset'];
-    if (what === 'appearance') return ['shell', 'settings', 'put', 'secure', 'ui_night_mode', '0'];
+    if (what === 'appearance') return ['shell', 'cmd', 'uimode', 'night', 'auto'];
     return ['shell', 'dumpsys', 'battery', 'reset'];
   },
+};
+
+export interface Point { lat: number; lon: number }
+
+/** Positions one second apart along the waypoints at `speed` metres per second. */
+export function routeSteps(points: Point[], speed: number, limit = 3600): Point[] {
+  const steps: Point[] = [points[0]!];
+  for (let index = 1; index < points.length; index += 1) {
+    const from = points[index - 1]!;
+    const to = points[index]!;
+    // Equirectangular distance is accurate enough for the short legs of a test route.
+    const metres = 111_320 * Math.hypot(to.lat - from.lat, (to.lon - from.lon) * Math.cos((from.lat * Math.PI) / 180));
+    const count = Math.max(1, Math.ceil(metres / speed));
+    for (let step = 1; step <= count && steps.length < limit; step += 1) {
+      steps.push({ lat: from.lat + ((to.lat - from.lat) * step) / count, lon: from.lon + ((to.lon - from.lon) * step) / count });
+    }
+  }
+  return steps;
+}
+
+/** Android routes being replayed; the emulator has no route command of its own. */
+const routes = new Map<string, ReturnType<typeof setInterval>>();
+const stopRoute = (id: string): void => {
+  clearInterval(routes.get(id));
+  routes.delete(id);
 };
 
 async function booted(ctx: PluginContext): Promise<Target[]> {
@@ -70,10 +95,13 @@ async function booted(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-simulator-tweaks',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Simulator and emulator environment tweaks',
+  async teardown() {
+    for (const id of [...routes.keys()]) stopRoute(id);
+  },
   async setup(ctx) {
-    // shortcut: Android mock push needs root/FCM credentials; custom GPS routes need newer simctl flags.
+    // shortcut: Android mock push needs root/FCM credentials; Mock push needs the app to have notification permission.
     const targetInput = z.object({ id: z.string(), platform: z.enum(['ios', 'android']).optional() });
     const find = async (id: string, platform?: Platform): Promise<Target | undefined> =>
       (await booted(ctx)).find((device) => device.id === id && (!platform || device.platform === platform));
@@ -89,13 +117,18 @@ export default definePlugin({
       const { executable, args } = build(target);
       try {
         const result = await ctx.processes.exec(executable, args);
-        const message = (result.stderr || result.stdout).trim().split('\n')[0] ?? 'ok';
+        const output = (result.stderr || result.stdout).trim();
+        const message = /Source is not authorized/.test(output)
+          ? 'The app is not allowed to show notifications on this simulator. Request permission in the app, tap Allow, then send again'
+          : output.split('\n')[0] ?? 'ok';
+        // The emulator console reports failures as `KO:` while adb still exits 0.
+        const ok = result.exitCode === 0 && !/^KO\b/m.test(result.stdout);
         const tweak: TweakResult = {
           id: target.id,
           platform: target.platform,
-          ok: result.exitCode === 0,
+          ok,
           message: message.slice(0, 160) || 'ok',
-          status: result.exitCode === 0 ? 'applied' : 'error',
+          status: ok ? 'applied' : 'error',
         };
         if (tweak.ok) void ctx.bus.emit('tweak:applied', { kind, ...tweak });
         return tweak;
@@ -119,9 +152,39 @@ export default definePlugin({
         if (target?.platform === 'android' && !target.isEmulator) {
           return { id, platform: 'android', ok: false, status: 'unavailable', message: 'GPS injection is emulator-only' };
         }
+        stopRoute(id);
         return apply(target, (device) => device.platform === 'ios'
           ? { executable: 'xcrun', args: commands.iosLocation(device.id, lat, lon) }
           : { executable: 'adb', args: ['-s', device.id, ...commands.androidGeo(device.id, lat, lon)] }, 'location');
+      },
+    });
+
+    ctx.registerRpc('tweaks.location.route', {
+      inputSchema: targetInput.extend({
+        points: z.array(z.object({ lat: z.number().min(-90).max(90), lon: z.number().min(-180).max(180) })).min(2).max(100),
+        /** Metres per second. */
+        speed: z.number().positive().max(1000).default(20),
+      }),
+      handler: async ({ id, platform, points, speed }) => {
+        const target = await find(id, platform);
+        if (target?.platform === 'android' && !target.isEmulator) {
+          return { id, platform: 'android', ok: false, status: 'unavailable', message: 'GPS injection is emulator-only' };
+        }
+        stopRoute(id);
+        const result = await apply(target, (device) => device.platform === 'ios'
+          ? { executable: 'xcrun', args: ['simctl', 'location', device.id, 'start', `--speed=${speed}`, ...points.map((point) => `${point.lat},${point.lon}`)] }
+          : { executable: 'adb', args: ['-s', device.id, ...commands.androidGeo(device.id, points[0]!.lat, points[0]!.lon)] }, 'location');
+        if (!result.ok) return result;
+        if (target!.platform === 'android') {
+          const steps = routeSteps(points, speed).slice(1);
+          routes.set(id, setInterval(() => {
+            const next = steps.shift();
+            if (!next) { stopRoute(id); return; }
+            void ctx.processes.exec('adb', ['-s', id, ...commands.androidGeo(id, next.lat, next.lon)]).catch(() => stopRoute(id));
+          }, 1000));
+          routes.get(id)!.unref?.();
+        }
+        return { ...result, message: `Driving ${points.length} waypoints at ${speed} m/s` };
       },
     });
 
@@ -176,7 +239,9 @@ export default definePlugin({
           args: device.platform === 'ios'
             ? commands.iosAirplane(device.id, enabled)
             : ['-s', device.id, ...commands.androidAirplane(device.id, enabled)],
-        }), 'airplane');
+        }), 'airplane').then((result) => (result.ok && target?.platform === 'ios'
+          ? { ...result, message: 'Status bar only: the simulator network is unaffected' }
+          : result));
       },
     });
 
@@ -219,6 +284,7 @@ export default definePlugin({
       }),
       handler: async ({ id, platform, what }) => {
         const target = await find(id, platform);
+        if (what === 'location' || what === 'all') stopRoute(id);
         const kinds = what === 'all' ? ['location', 'statusBar', 'appearance', 'network', 'battery', 'airplane'] : [what];
         const results: TweakResult[] = [];
         for (const kind of kinds) {

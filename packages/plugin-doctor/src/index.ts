@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { definePlugin, z } from '@rnctl/sdk';
 import { listTargets, NUKE_TARGETS, previewNuke, runNuke, type NukeTargetId } from './nuke.js';
 
@@ -10,9 +10,52 @@ export interface DoctorCheck {
   detail: string;
 }
 
+function read(path: string): string {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** The bundle id / package this project builds, so logs and profiling can follow the right app. */
+export function detectAppIds(cwd: string): { ios?: string; android?: string } {
+  let expo: { ios?: { bundleIdentifier?: string }; android?: { package?: string } } | undefined;
+  try {
+    expo = (JSON.parse(read(join(cwd, 'app.json'))) as { expo?: typeof expo }).expo;
+  } catch { /* no app.json */ }
+
+  const gradle = read(join(cwd, 'android', 'app', 'build.gradle')) || read(join(cwd, 'android', 'app', 'build.gradle.kts'));
+  const android = expo?.android?.package ?? /applicationId\s*=?\s*["']([\w.]+)["']/.exec(gradle)?.[1];
+
+  let ios = expo?.ios?.bundleIdentifier;
+  if (!ios) {
+    try {
+      const project = readdirSync(join(cwd, 'ios')).find((name) => name.endsWith('.xcodeproj'));
+      if (project) {
+        const name = project.replace(/\.xcodeproj$/, '').replace(/[^A-Za-z0-9.-]/g, '-');
+        const value = /PRODUCT_BUNDLE_IDENTIFIER = "?([^";]+)"?;/.exec(read(join(cwd, 'ios', project, 'project.pbxproj')))?.[1];
+        const resolved = value?.replace(/\$\((PRODUCT_NAME|TARGET_NAME)(:rfc1034identifier)?\)/g, name);
+        if (resolved && !resolved.includes('$(')) ios = resolved;
+      }
+    } catch { /* no ios directory */ }
+  }
+  return { ...(ios ? { ios } : {}), ...(android ? { android } : {}) };
+}
+
+/** Uses the package manager the project actually uses, judged by its lockfile. */
+export function packageManager(cwd: string): 'pnpm' | 'yarn' | 'bun' | 'npm' {
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, 'pnpm-lock.yaml'))) return 'pnpm';
+    if (existsSync(join(dir, 'yarn.lock'))) return 'yarn';
+    if (existsSync(join(dir, 'bun.lock')) || existsSync(join(dir, 'bun.lockb'))) return 'bun';
+    if (existsSync(join(dir, 'package-lock.json')) || dirname(dir) === dir) return 'npm';
+  }
+}
+
 export default definePlugin({
   name: '@rnctl/plugin-doctor',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Environment diagnostics and cache cleanup',
   async setup(ctx) {
     // shortcut: the nuke command lists targets by default and requires --dry-run or --yes to act.
@@ -50,11 +93,19 @@ export default definePlugin({
 
         try {
           const port = await ctx.processes.exec('lsof', ['-iTCP:8081', '-sTCP:LISTEN']);
-          const busy = port.stdout.trim().length > 0;
+          const listener = port.stdout.trim().split('\n').at(-1) ?? '';
+          let busy = listener.length > 0;
+          // Metro on its own port is the normal state, not a conflict.
+          if (busy) {
+            try {
+              const status = await fetch('http://127.0.0.1:8081/status', { signal: AbortSignal.timeout(1000) });
+              if ((await status.text()).includes('packager-status:running')) busy = false;
+            } catch { /* something else holds the port */ }
+          }
           checks.push({
             name: 'port 8081',
             ok: !busy,
-            detail: busy ? port.stdout.trim().split('\n')[0] ?? 'in use' : 'free',
+            detail: busy ? listener : listener ? 'Metro is running' : 'free',
           });
         } catch {
           checks.push({ name: 'port 8081', ok: true, detail: 'could not be checked' });
@@ -79,6 +130,7 @@ export default definePlugin({
             name: pkg.name ?? 'unknown',
             isReactNative: Boolean(deps['react-native'] ?? deps.expo ?? deps['@react-native/core']),
             scripts: Object.entries(pkg.scripts ?? {}).map(([name, command]) => ({ name, command })),
+            appIds: detectAppIds(cwd ?? process.cwd()),
           };
         } catch {
           return { name: 'unknown', isReactNative: false, scripts: [] };
@@ -90,13 +142,9 @@ export default definePlugin({
       inputSchema: z.object({ name: z.string(), cwd: z.string().optional() }),
       handler: async ({ name, cwd }) => {
         try {
-          const handle = await ctx.processes.spawn(
-            `script:${name}`,
-            'npm',
-            ['run', name],
-            { cwd },
-          );
-          return { started: true, pid: handle.pid, message: `npm run ${name}` };
+          const manager = packageManager(cwd ?? process.cwd());
+          const handle = await ctx.processes.spawn(`script:${name}`, manager, ['run', name], { cwd });
+          return { started: true, pid: handle.pid, message: `${manager} run ${name}` };
         } catch (error) {
           return { started: false, pid: undefined, message: String(error) };
         }

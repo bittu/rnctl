@@ -72,7 +72,7 @@ function targetsFor(cwd: string, platform: string, home: string): NukeTarget[] {
   if (platform === 'darwin') {
     targets.push({
       id: 'derived-data',
-      label: 'Xcode DerivedData',
+      label: 'Xcode DerivedData (all projects on this Mac)',
       paths: [join(home, 'Library', 'Developer', 'Xcode', 'DerivedData')],
     });
   }

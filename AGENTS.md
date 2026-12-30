@@ -42,13 +42,16 @@ rnctl/
 ## 3. Coding Conventions & Strict Rules
 
 ### TypeScript & Module Standards
-* **ESM Only:** All packages use `"type": "module"`, `"module": "NodeNext"`, and `"moduleResolution": "NodeNext"`. Always include `.js` extensions on relative imports if required by NodeNext resolution, or bundle cleanly via `tsup`.
+* **ESM Only:** All packages use `"type": "module"`, `"module": "NodeNext"`, and `"moduleResolution": "NodeNext"`. Always include `.js` extensions on relative imports if required by NodeNext resolution, or bundle cleanly via `tsdown`.
 * **Strict Type Safety:** `"strict": true` is enforced across all packages. Never use `any`; use `unknown` paired with `zod` runtime validation at RPC and plugin boundaries.
 * **Public npm Publishing:** Every publishable package must include `"publishConfig": { "access": "public" }` in its `package.json`.
 
 ### Process Management Rules (Critical)
 * **No Direct `child_process` Calls in Plugins:** Plugins must **never** import `node:child_process` directly. Always use `ctx.processes.spawn()` or `ctx.processes.exec()` provided by `@rnctl/sdk`.
 * **Orphan Prevention:** Every spawned long-running child process (Metro, `adb logcat`, `xcrun simctl log stream`, emulators) must be registered with `ProcessSupervisor` using a deterministic `id` so the daemon guarantees clean `SIGTERM`/`SIGKILL` cleanup on exit.
+* **RPC access:** the daemon is token-authenticated and loopback-only. Never expose an endpoint that bypasses it, and never log the token.
+* **Untrusted arguments:** anything passed to `adb shell` goes through `shellQuote()`; any device path from a client is confined to the app's container.
+* **Honest results:** check exit codes and return a failure with its reason. Never report success for an action that was only attempted.
 * **Cross-Platform Guards:** Always check `process.platform === 'darwin'` before invoking `xcrun` or `open -a Simulator`. Android (`adb`, `emulator`) and Metro commands must work across macOS, Linux, and Windows.
 
 ### Naming Conventions
@@ -60,6 +63,8 @@ rnctl/
 ---
 
 ## 4. Plugin Contract (`@rnctl/sdk`)
+
+Plugins may also call `ctx.registerPanel()` to add a dashboard panel, and set `tool` on an RPC method to expose it over MCP (see [docs/plugins.md](./docs/plugins.md)).
 
 Every feature plugin must export a `definePlugin(...)` object:
 
@@ -104,11 +109,11 @@ export default definePlugin({
 
 * **[x] Phase 0 — Foundation:** `@rnctl/sdk`, all workspace packages, root configs, CI and npm publishing scaffolded.
 * **[x] Phase 1 — Core MVP:**
-  1. `@rnctl/core`: `EventBus`, `ProcessSupervisor` (with stdin `write()`), `PluginLoader`, community plugin discovery, and a local WebSocket JSON-RPC daemon (`~/.rnctl/daemon.json`).
+  1. `@rnctl/core`: `EventBus`, `ProcessSupervisor` (with stdin `write()`), `PluginLoader`, community plugin discovery, and a local WebSocket JSON-RPC daemon (one per project, state in `~/.rnctl/daemons/`).
   2. `@rnctl/plugin-metro`: Start/stop Metro (`--reset-cache`), reload JS (`r`) and Dev Menu (`d`) via stdin.
   3. `@rnctl/plugin-logs`: Ring-buffer of `process:stdout`/`process:stderr` events exposed via `logs.list` / `logs.clear`.
   4. `@rnctl/plugin-devices`, `@rnctl/plugin-doctor`: real simctl/adb discovery and environment probes.
-  5. `@rnctl/tui` & `rnctl` CLI: OpenTUI dashboard with fixed viewport, scrollboxes, mouse support and tabbed screens; CLI commands (`rnctl`, `devices`, `metro`, `nuke`, `broadcast`, `mcp`, `plugin`, `web`, `up`, `logs` placeholder). `@rnctl/web` serves the same nine sections in the browser.
+  5. `@rnctl/tui` & `rnctl` CLI: OpenTUI dashboard with fixed viewport, scrollboxes, mouse support and tabbed screens; CLI commands (`rnctl`, `devices`, `metro`, `nuke`, `broadcast`, `mcp`, `plugin`, `web`, `up`, `logs` placeholder). `@rnctl/web` serves the same sections in the browser.
 * **[x] Phase 1.5 — Interaction & UX (user-requested, see section 7):** side menu, per-device action menus, per-source log tabs, project/package.json awareness, startup logo and non-RN warning.
 * **[x] Phase 2 — Daily Accelerators:**
   1. `[x]` `@rnctl/plugin-broadcast`: reload, deep-link and dark-mode across all booted devices, exposed over RPC and `rnctl broadcast`.
@@ -116,7 +121,7 @@ export default definePlugin({
   3. `[x]` `@rnctl/plugin-simulator-tweaks`: iOS/Android location, appearance, status-bar, network, battery and mock-push controls with per-target availability.
 * **[x] Phase 3 — Deep Inspection:**
   1. `[x]` `@rnctl/plugin-network`: zero-SDK network capture via Metro's CDP inspector proxy (RN 0.83+), with a Network tab in the TUI.
-  2. `[x]` `@rnctl/plugin-storage`: AsyncStorage/SQLite viewer with a TUI explorer, app termination before copy, backups and confirmed key writes. MMKV remains unsupported (no parser/encryption key).
+  2. `[x]` `@rnctl/plugin-storage`: AsyncStorage/SQLite viewer with a TUI explorer, app termination before copy, backups and confirmed key writes. MMKV is read and written through the Tencent core; encrypted stores need the app's key.
   3. `[x]` `@rnctl/plugin-perf`: crash collection (logcat crash buffer / iOS `.ips`), `metro-symbolicate` integration and Android `dumpsys gfxinfo` FPS sampling, with a TUI Perf screen.
 * **[x] Phase 4 — AI & Ecosystem:**
   1. `@rnctl/plugin-mcp`: local stdio MCP server exposed via `rnctl mcp`, with read-only tools for project/device/log/doctor state and Metro controls.

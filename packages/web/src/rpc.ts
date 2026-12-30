@@ -101,6 +101,7 @@ export interface NetworkStatus {
 export interface StorageApp {
   id: string;
   platform: Platform;
+  device: string;
 }
 
 export type StorageKind = 'asyncstorage-json' | 'asyncstorage-sqlite' | 'sqlite' | 'mmkv';
@@ -134,7 +135,7 @@ export interface FpsSample {
   timestamp: number;
   platform: 'android';
   app: string;
-  uiFps?: number;
+  frames?: number;
   jankyPct?: number;
   p90Ms?: number;
   p95Ms?: number;
@@ -223,6 +224,23 @@ interface DaemonMessage {
   payload?: unknown;
 }
 
+/**
+ * The CLI puts the daemon token in the URL fragment. Keep it for reloads in this tab only,
+ * and drop it from the address bar so it does not end up in history or screenshots.
+ */
+function readToken(): string {
+  const fromUrl = new URLSearchParams(window.location.hash.slice(1)).get('token');
+  if (fromUrl) {
+    sessionStorage.setItem('rnctl-token', fromUrl);
+    window.history.replaceState(null, '', window.location.pathname);
+  }
+  return fromUrl ?? sessionStorage.getItem('rnctl-token') ?? '';
+}
+
+export function artifactUrl(path: string): string {
+  return `/api/artifact?path=${encodeURIComponent(path)}&token=${readToken()}`;
+}
+
 /** Connects to the local daemon and exposes RPC calls plus topic subscriptions. */
 export class WebRpcClient {
   private sequence = 0;
@@ -263,7 +281,9 @@ export class WebRpcClient {
     const response = await fetch('/api/daemon');
     if (!response.ok) throw new Error('Dashboard cannot reach the rnctl daemon');
     const { port } = await response.json() as { port: number };
-    const socket = new WebSocket(`ws://${window.location.hostname}:${port}`);
+    const token = readToken();
+    if (!token) throw new Error('Missing access token. Open the URL printed by `rnctl web`.');
+    const socket = new WebSocket(`ws://${window.location.hostname}:${port}/?token=${token}`);
     await new Promise<void>((resolve, reject) => {
       socket.onopen = () => resolve();
       socket.onerror = () => reject(new Error('Could not connect to the rnctl daemon'));

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { Device, Platform } from '../rpc';
 import { useDashboard } from '../App';
+import { artifactUrl } from '../rpc';
 import { Btn, Empty, Field, KV, Pill, Panel, TONE_CLASS, cut, inputClass, reasonText } from '../ui';
 
 interface Result { ok: boolean; message: string }
@@ -278,7 +279,7 @@ export default function DevicesSection(): ReactNode {
               <p className="text-xs text-muted">No recordings yet.</p>
             ) : recordings.map((recording) => (
               <div key={recording.path} className="space-y-1">
-                <video src={`/api/artifact?path=${encodeURIComponent(recording.path)}`} controls
+                <video src={artifactUrl(recording.path)} controls
                   className="w-full rounded border border-line bg-ink" />
                 <p className="break-all font-mono text-[10px] text-muted">
                   {recording.platform} · {new Date(recording.at).toLocaleTimeString()} · {recording.path}

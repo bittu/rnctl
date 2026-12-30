@@ -1,16 +1,35 @@
-import { mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
-import { RpcClient, readDaemonPort } from '@rnctl/core';
-import { definePlugin } from '@rnctl/sdk';
-import { createToolRunner, TOOLS, type RpcSource } from './tools.js';
+import { isAuthorized } from '@rnctl/core';
+import { definePlugin, type PluginContext, type z } from '@rnctl/sdk';
+import { createToolRunner, TOOLS } from './tools.js';
 
-function buildServer(source: RpcSource): McpServer {
-  const server = new McpServer({ name: 'rnctl', version: '0.3.2' });
+/** Tools that other plugins declared with `tool` on their RPC methods. */
+function registerPluginTools(server: McpServer, ctx: PluginContext): void {
+  for (const [method, definition] of ctx.tools?.() ?? []) {
+    server.registerTool(`rnctl_${method.replaceAll('.', '_').replaceAll('-', '_')}`, {
+      description: definition.tool!.description,
+      inputSchema: definition.inputSchema as z.ZodObject,
+      annotations: { openWorldHint: false },
+    }, async (args: unknown) => {
+      try {
+        const result = await definition.handler(definition.inputSchema.parse(args ?? {}));
+        return { content: [{ type: 'text' as const, text: JSON.stringify(result) }] };
+      } catch (error) {
+        return { content: [{ type: 'text' as const, text: String(error) }], isError: true };
+      }
+    });
+  }
+}
+
+function buildServer(source: PluginContext): McpServer {
+  const server = new McpServer({ name: 'rnctl', version: '0.4.0' });
   const run = createToolRunner(source);
 
   for (const tool of TOOLS) {
@@ -32,14 +51,21 @@ function buildServer(source: RpcSource): McpServer {
       };
     });
   }
+  registerPluginTools(server, source);
   return server;
 }
 
-async function startHttp(source: RpcSource): Promise<void> {
+async function startHttp(source: PluginContext): Promise<void> {
   const transports = new Set<StreamableHTTPServerTransport>();
+  const token = randomBytes(32).toString('hex');
   const http = createServer((request, response) => {
     void (async () => {
       try {
+        if (!isAuthorized(request, token)) {
+          response.writeHead(401);
+          response.end('Unauthorized');
+          return;
+        }
         const path = (request.url ?? '/').split('?')[0];
         if (path !== '/mcp') {
           response.writeHead(404);
@@ -88,8 +114,10 @@ async function startHttp(source: RpcSource): Promise<void> {
   const dir = join(homedir(), '.rnctl');
   const portFile = join(dir, 'mcp.json');
   mkdirSync(dir, { recursive: true });
-  writeFileSync(portFile, JSON.stringify({ port, url: `http://127.0.0.1:${port}/mcp` }));
+  writeFileSync(portFile, JSON.stringify({ port, token, url: `http://127.0.0.1:${port}/mcp` }), { mode: 0o600 });
+  chmodSync(portFile, 0o600);
   console.error(`rnctl MCP listening on http://127.0.0.1:${port}/mcp`);
+  console.error(`Send the header "Authorization: Bearer <token>"; the token is in ${portFile}`);
 
   await new Promise<void>((resolve) => {
     process.once('SIGINT', resolve);
@@ -102,44 +130,31 @@ async function startHttp(source: RpcSource): Promise<void> {
 
 export default definePlugin({
   name: '@rnctl/plugin-mcp',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Local Model Context Protocol server for AI coding agents',
   async setup(ctx) {
     // shortcut: stdio is the default; --http adds a local-only Streamable HTTP endpoint.
     ctx.registerCommand({
       name: 'mcp',
       description: 'Start a local MCP server (--http for Streamable HTTP)',
-      action: async (args) => {
-        let source: RpcSource = ctx;
-        let client: RpcClient | undefined;
-        const port = readDaemonPort();
-        if (port !== undefined) {
-          try {
-            client = await RpcClient.connect(port);
-            source = client;
-          } catch {
-            client = undefined;
-          }
+      // Tools act on the shared daemon, so they see the same Metro, logs and network as the dashboards.
+      requiresDaemon: true,
+      action: async (args, pluginCtx) => {
+        if (args.includes('--http')) {
+          await startHttp(pluginCtx);
+          return;
         }
 
-        try {
-          if (args.includes('--http')) {
-            await startHttp(source);
-            return;
-          }
-
-          const server = buildServer(source);
-          const transport = new StdioServerTransport();
-          await server.connect(transport);
-          await new Promise<void>((resolve) => {
-            transport.onclose = () => resolve();
-            process.once('SIGINT', resolve);
-            process.once('SIGTERM', resolve);
-          });
-          await server.close();
-        } finally {
-          client?.close();
-        }
+        const server = buildServer(pluginCtx);
+        const transport = new StdioServerTransport();
+        await server.connect(transport);
+        await new Promise<void>((resolve) => {
+          transport.onclose = () => resolve();
+          process.stdin.once('end', resolve);
+          process.once('SIGINT', resolve);
+          process.once('SIGTERM', resolve);
+        });
+        await server.close();
       },
     });
   },

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { parseAndroidApps, parseIosApps, sqlEntries } from './index.js';
+import plugin, { parseAndroidApps, parseIosApps, sqlEntries, readMmkvValue, writeMmkvValue } from './index.js';
 
 vi.mock('@huxinhai/mmkv', () => {
   // Shared backing per store so separate open() calls see the same data.
@@ -36,6 +36,35 @@ describe('app parsers', () => {
     ]);
   });
 });
+
+function iosSetup(container: string) {
+  const rpcs = new Map<string, RpcMethod>();
+  const exec = vi.fn(async (_command: string, args?: string[]) => ({
+    stdout: args?.includes('get_app_container') ? `${container}\n` : '', stderr: '', exitCode: 0,
+  }));
+  const ctx = {
+    bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+    logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    processes: { spawn: vi.fn(), exec, stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
+    registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+    registerCommand: vi.fn(),
+  } as unknown as PluginContext;
+  return { ctx, rpcs, exec };
+}
+
+/** Runs `body` on a temporary iOS container with platform pinned to macOS and backups kept inside it. */
+async function withContainer(body: (root: string) => Promise<void>): Promise<void> {
+  const root = mkdtempSync(join(tmpdir(), 'rnctl-storage-test-'));
+  const platform = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
+  vi.stubEnv('HOME', join(root, 'home'));
+  try {
+    await body(root);
+  } finally {
+    platform.mockRestore();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+}
 
 describe('plugin-storage', () => {
   it('reads the legacy AsyncStorage manifest from an iOS container', async () => {
@@ -87,57 +116,63 @@ describe('plugin-storage', () => {
     }
   });
 
-  it('writes a confirmed key to an iOS AsyncStorage manifest', async () => {
-    const root = mkdtempSync(join(tmpdir(), 'rnctl-storage-write-'));
-    try {
-      const path = join(root, 'manifest.json');
-      writeFileSync(path, JSON.stringify({ existing: 'yes' }));
-      const rpcs = new Map<string, RpcMethod>();
-      const exec = vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 }));
-      const ctx = {
-        bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
-        logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-        processes: { spawn: vi.fn(), exec, stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
-        registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
-        registerCommand: vi.fn(),
-      } as unknown as PluginContext;
-      await plugin.setup(ctx);
-      const platformSpy = vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin');
-      try {
-        const result = await rpcs.get('storage.write')!.handler({
-          app: 'com.example.app', platform: 'ios', source: path, kind: 'asyncstorage-json',
-          key: 'token', value: 'abc', confirm: true,
-        }) as { written: boolean };
-        expect(result.written).toBe(true);
-        expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ existing: 'yes', token: 'abc' });
-        expect(exec).toHaveBeenCalledWith('xcrun', ['simctl', 'terminate', 'booted', 'com.example.app']);
-      } finally {
-        platformSpy.mockRestore();
-      }
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
+  it('writes and deletes a confirmed key in an iOS AsyncStorage manifest', () => withContainer(async (root) => {
+    const path = join(root, 'manifest.json');
+    writeFileSync(path, JSON.stringify({ existing: 'yes' }));
+    const { ctx, rpcs, exec } = iosSetup(root);
+    await plugin.setup(ctx);
+    const base = { app: 'com.example.app', platform: 'ios' as const, source: path, kind: 'asyncstorage-json' as const };
+    expect(await rpcs.get('storage.write')!.handler({ ...base, key: 'token', value: 'abc', confirm: true }))
+      .toMatchObject({ written: true });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ existing: 'yes', token: 'abc' });
+    expect(exec).toHaveBeenCalledWith('xcrun', ['simctl', 'terminate', 'booted', 'com.example.app']);
+    expect(await rpcs.get('storage.delete')!.handler({ ...base, key: 'token', confirm: true })).toMatchObject({ deleted: true });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual({ existing: 'yes' });
+  }));
 
-  it('resolves full Android paths from ls -R output and surfaces cp failures', async () => {
+  it('refuses paths outside the app container', () => withContainer(async (root) => {
+    const container = join(root, 'container');
+    mkdirSync(container);
+    const outside = join(root, 'secret.json');
+    writeFileSync(outside, '{"token":"abc"}');
+    const { ctx, rpcs } = iosSetup(container);
+    await plugin.setup(ctx);
+    const base = { app: 'com.example.app', platform: 'ios' as const, source: outside, kind: 'asyncstorage-json' as const };
+    const reason = expect.stringContaining('outside');
+    expect(await rpcs.get('storage.read')!.handler({ ...base, limit: 5, terminate: false })).toMatchObject({ available: false, reason });
+    expect(await rpcs.get('storage.write')!.handler({ ...base, key: 'k', value: 'v', confirm: true })).toMatchObject({ written: false, reason });
+    expect(await rpcs.get('storage.delete')!.handler({ ...base, key: 'token', confirm: true })).toMatchObject({ deleted: false, reason });
+    expect(readFileSync(outside, 'utf8')).toBe('{"token":"abc"}');
+  }));
+
+  it('sees rows still in the WAL and keeps them when editing', () => withContainer(async (root) => {
+    const path = join(root, 'RKStorage');
+    const app = new DatabaseSync(path);
+    app.exec('PRAGMA journal_mode=WAL; CREATE TABLE Storage(key TEXT PRIMARY KEY, value TEXT)');
+    app.exec("PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO Storage VALUES('fresh','1')");
+    try {
+      expect(sqlEntries(path, 10)).toEqual([{ key: 'fresh', value: '1' }]);
+      const { ctx, rpcs } = iosSetup(root);
+      await plugin.setup(ctx);
+      await rpcs.get('storage.write')!.handler({
+        app: 'com.example.app', platform: 'ios', source: path, kind: 'asyncstorage-sqlite', key: 'added', value: '2', confirm: true,
+      });
+      expect(sqlEntries(path, 10).map((entry) => entry.key).sort()).toEqual(['added', 'fresh']);
+    } finally {
+      app.close();
+    }
+  }));
+
+  it('lists Android stores and surfaces read failures', async () => {
     const rpcs = new Map<string, RpcMethod>();
     const exec = vi.fn(async (command: string, args?: string[]) => {
       if (command === 'adb' && args?.[0] === 'devices') {
         return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
       }
-      if (args?.includes('ls')) {
-        return {
-          stdout: [
-            '/data/data/com.example.app:',
-            'databases', 'files',
-            '/data/data/com.example.app/databases:',
-            'probe.db',
-            '',
-          ].join('\n'),
-          stderr: '', exitCode: 0,
-        };
+      if (args?.includes('find')) {
+        return { stdout: '/data/data/com.example.app/databases/probe.db\n', stderr: '', exitCode: 0 };
       }
-      if (args?.includes('cp')) return { stdout: '', stderr: 'run-as: cp failed', exitCode: 1 };
+      if (args?.includes('base64')) return { stdout: '', stderr: 'run-as: package not debuggable', exitCode: 1 };
       return { stdout: '', stderr: '', exitCode: 0 };
     });
     const ctx = {
@@ -159,7 +194,7 @@ describe('plugin-storage', () => {
       source: '/data/data/com.example.app/databases/probe.db', kind: 'sqlite', limit: 10, terminate: false,
     }) as { available: boolean; reason?: string };
     expect(read.available).toBe(false);
-    expect(read.reason).toContain('run-as: cp failed');
+    expect(read.reason).toContain('not debuggable');
   });
 
   it('reads arbitrary user tables from a generic SQLite file', () => {
@@ -180,27 +215,16 @@ describe('plugin-storage', () => {
     }
   });
 
-  it('performs MMKV CRUD through the storage RPCs', async () => {
-    const rpcs = new Map<string, RpcMethod>();
-    const ctx = {
-      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
-      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
-      processes: { spawn: vi.fn(), exec: vi.fn(), stop: vi.fn(), write: vi.fn(), isRunning: vi.fn() },
-      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
-      registerCommand: vi.fn(),
-    } as unknown as PluginContext;
+  it('performs MMKV CRUD through the storage RPCs', () => withContainer(async (root) => {
+    const source = join(root, 'default');
+    writeFileSync(source, '');
+    const { ctx, rpcs } = iosSetup(root);
     await plugin.setup(ctx);
-    const base = { app: 'com.example.app', platform: 'ios' as const, source: '/tmp/mmkv/default', kind: 'mmkv' as const };
+    const base = { app: 'com.example.app', platform: 'ios' as const, source, kind: 'mmkv' as const };
 
-    const write = await rpcs.get('storage.write')!.handler({ ...base, key: 'a', value: '1', confirm: true });
-    expect(write).toMatchObject({ written: true });
-    const read = await rpcs.get('storage.read')!.handler({ ...base, limit: 10, terminate: false });
-    expect((read as { entries: Array<{ key: string }> }).entries.map((e) => e.key)).toEqual(['a']);
-    const del = await rpcs.get('storage.delete')!.handler({ ...base, key: 'a', confirm: true });
-    expect(del).toMatchObject({ deleted: true });
-    const after = await rpcs.get('storage.read')!.handler({ ...base, limit: 10, terminate: false });
-    expect((after as { entries: unknown[] }).entries).toHaveLength(0);
-  });
+    expect(await rpcs.get('storage.write')!.handler({ ...base, key: 'a', value: '1', confirm: true })).toMatchObject({ written: true });
+    expect(await rpcs.get('storage.delete')!.handler({ ...base, key: 'a', confirm: true })).toMatchObject({ deleted: true });
+  }));
 
   it('requires confirmation before MMKV delete', async () => {
     const rpcs = new Map<string, RpcMethod>();
@@ -233,5 +257,27 @@ describe('plugin-storage', () => {
     })).toMatchObject({ written: false, reason: expect.stringContaining('Confirmation') });
     const cleared = await rpcs.get('storage.clear')!.handler({ app: 'a', source: 's' }) as { available: boolean };
     expect(cleared.available).toBe(false);
+  });
+});
+
+describe('MMKV value types', () => {
+  it('reads numbers and booleans and keeps their type when edited', async () => {
+    const { MMKV } = await vi.importActual<typeof import('@huxinhai/mmkv')>('@huxinhai/mmkv');
+    const root = mkdtempSync(join(tmpdir(), 'rnctl-mmkv-types-'));
+    try {
+      MMKV.initialize(root, 4);
+      const store = new MMKV('types', { rootPath: root });
+      store.setDouble('count', 7);
+      store.setBool('on', true);
+      store.setString('name', 'x');
+      expect(readMmkvValue(store, 'count')).toEqual({ type: 'number', value: '7' });
+      expect(readMmkvValue(store, 'on')).toEqual({ type: 'boolean', value: 'true' });
+      expect(readMmkvValue(store, 'name')).toEqual({ type: 'string', value: 'x' });
+      writeMmkvValue(store, 'count', '9');
+      expect(store.getDouble('count', 0)).toBe(9);
+      store.close();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

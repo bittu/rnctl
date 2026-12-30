@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-scaffolder",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Scaffold publishable rnctl-plugin-* packages",
   "type": "module",
   "main": "./dist/index.js",
@@ -33,6 +33,6 @@
   },
   "homepage": "https://github.com/bittu/rnctl#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=26.4.0"
   }
 }

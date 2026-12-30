@@ -1,6 +1,6 @@
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import { commands } from './index.js';
+import plugin, { commands, routeSteps } from './index.js';
 
 describe('simulator tweak commands', () => {
   it('builds platform-specific argument arrays', () => {
@@ -8,7 +8,7 @@ describe('simulator tweak commands', () => {
     expect(commands.androidGeo('emulator-5554', 12.5, -77.2)).toEqual(['emu', 'geo', 'fix', '-77.2', '12.5']);
     expect(commands.iosAppearance('IOS-1', 'dark')).toEqual(['simctl', 'ui', 'IOS-1', 'appearance', 'dark']);
     expect(commands.androidAppearance('emulator-5554', 'light')).toEqual([
-      'shell', 'settings', 'put', 'secure', 'ui_night_mode', '1',
+      'shell', 'cmd', 'uimode', 'night', 'no',
     ]);
   });
 
@@ -77,5 +77,43 @@ describe('simulator tweak commands', () => {
       id: 'ZX1G22B7K8', platform: 'android', lat: 1, lon: 2,
     }) as { status: string };
     expect(result.status).toBe('unavailable');
+  });
+});
+
+describe('routeSteps', () => {
+  it('spaces positions by speed and ends on the last waypoint', () => {
+    const steps = routeSteps([{ lat: 0, lon: 0 }, { lat: 0.001, lon: 0 }], 20);
+    expect(steps).toHaveLength(7);
+    expect(steps.at(-1)).toEqual({ lat: 0.001, lon: 0 });
+  });
+});
+
+describe('Android route replay', () => {
+  it('sends a geo fix each second until the route ends', async () => {
+    vi.useFakeTimers();
+    const exec = vi.fn(async (command: string, args: string[]) => ({
+      stdout: command === 'adb' && args[0] === 'devices' ? 'List of devices attached\nemulator-5554\tdevice\n' : 'OK\n',
+      stderr: '',
+      exitCode: 0,
+    }));
+    const rpcs = new Map<string, RpcMethod>();
+    const ctx = {
+      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      processes: { exec },
+      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+      registerCommand: vi.fn(),
+    } as unknown as PluginContext;
+    const fixes = (): number => exec.mock.calls.filter(([, args]) => args.includes('geo')).length;
+    try {
+      await plugin.setup(ctx);
+      await rpcs.get('tweaks.location.route')!.handler({ id: 'emulator-5554', points: [{ lat: 0, lon: 0 }, { lat: 0.001, lon: 0 }], speed: 20 });
+      expect(fixes()).toBe(1);
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(fixes()).toBe(7);
+    } finally {
+      await plugin.teardown?.(ctx);
+      vi.useRealTimers();
+    }
   });
 });

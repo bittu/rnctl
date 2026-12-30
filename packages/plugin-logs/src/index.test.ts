@@ -18,7 +18,9 @@ function setup() {
     logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
     processes: {
       spawn: vi.fn(async (id: string) => ({ id, pid: 7 })),
-      exec: vi.fn(async () => ({ stdout: '', stderr: '', exitCode: 0 })),
+      exec: vi.fn(async (command: string) => ({
+        stdout: command === 'adb' ? 'List of devices attached\nemulator-5554\tdevice\n' : '{}', stderr: '', exitCode: 0,
+      })),
       stop: vi.fn(async () => {}),
       write: vi.fn(async () => {}),
       isRunning: vi.fn(async () => false),
@@ -133,5 +135,18 @@ describe('plugin-logs', () => {
       started: boolean;
     };
     expect(result).toEqual({ sessionId: '', started: false, message: expect.any(String) });
+  });
+
+  it('takes severity from the log format rather than the stream it arrived on', async () => {
+    const { ctx, listeners, rpcs } = setup();
+    await plugin.setup(ctx);
+    listeners.get('process:stdout')!({ id: 'logcat:android-1', chunk: '12-30 10:00:00.000  10  11 E AndroidRuntime: FATAL EXCEPTION\n' });
+    listeners.get('process:stdout')!({ id: 'simlog:ios-2', chunk: '2026-12-30 10:00:00.000 Db App[1:2] detail\n' });
+    listeners.get('process:stderr')!({ id: 'build:android:1', chunk: 'error Failed to install the app\n' });
+    listeners.get('console:message')!({ level: 'warn', text: 'from js' });
+
+    const { entries } = await rpcs.get('logs.list')!.handler({ limit: 10 }) as { entries: LogEntry[] };
+    expect(entries.map((entry) => entry.level)).toEqual(['error', 'debug', 'error', 'warn']);
+    expect(entries.at(-1)).toMatchObject({ source: 'console', message: 'from js' });
   });
 });

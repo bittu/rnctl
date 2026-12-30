@@ -15,8 +15,9 @@ import StorageSection from './sections/Storage';
 import PerfSection from './sections/Perf';
 import TweaksSection from './sections/Tweaks';
 import E2ESection from './sections/E2E';
+import PluginsSection from './sections/Plugins';
 
-type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e';
+type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e' | 'plugins';
 export type DeviceFilter = 'all' | 'ios' | 'android';
 type MetroState = { status: 'unknown' | 'running' | 'stopped'; pid?: number };
 
@@ -31,6 +32,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'perf', label: 'Perf', key: '7' },
   { id: 'tweaks', label: 'Tweaks', key: '8' },
   { id: 'e2e', label: 'E2E', key: '9' },
+  { id: 'plugins', label: 'Plugins', key: '0' },
 ];
 
 interface DashboardContextValue {
@@ -145,6 +147,9 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
   useEffect(() => {
     refreshDevices();
     refreshProject();
+    void client.call<{ running: boolean }>('metro.status')
+      .then((result) => setMetro({ status: result.running ? 'running' : 'stopped' }))
+      .catch((reason: unknown) => notify(`metro.status: ${reasonText(reason)}`, 'bad'));
     void client.call<{ entries: LogEntry[] }>('logs.list', { limit: MAX_LIVE })
       .then((result) => setEntries(result.entries))
       .catch((reason: unknown) => notify(`logs.list: ${reasonText(reason)}`, 'bad'));
@@ -162,6 +167,9 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
       client.on('device:list-updated', refreshDevices),
       client.on('device:booted', refreshDevices),
       client.on('device:shutdown', refreshDevices),
+      client.on<{ platform: string; ok: boolean }>('metro:build-finished', (event) => {
+        notify(`${event.platform} build ${event.ok ? 'succeeded' : 'failed — see Logs'}`, event.ok ? 'good' : 'bad');
+      }),
       client.on<ProcessExit>('process:exit', (event) => {
         if (event.id === 'metro') setMetro({ status: 'stopped' });
       }),
@@ -279,6 +287,7 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
                 {screen.id === 'perf' && <PerfSection />}
                 {screen.id === 'tweaks' && <TweaksSection />}
                 {screen.id === 'e2e' && <E2ESection />}
+                {screen.id === 'plugins' && <PluginsSection />}
               </div>
             ))}
           </main>
