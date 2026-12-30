@@ -157,7 +157,7 @@ export default function TweaksSection(): ReactNode {
                   <button key={device.id} type="button" onClick={() => { setSelectedId(device.id); setOutcome(null); }}
                     className={`flex w-full items-center gap-3 rounded px-3 py-2.5 text-left transition-colors ${selected?.id === device.id ? 'bg-raised' : 'hover:bg-surface'}`}>
                     <span className="h-2 w-2 shrink-0 rounded-full bg-good" />
-                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-inktext">{cut(device.id, 36)}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs text-inktext" title={device.id}>{cut(device.name ?? device.id, 36)}</span>
                     {!device.isEmulator && <Pill tone="warn">physical</Pill>}
                     <Pill tone={device.platform === 'ios' ? 'accent' : 'good'}>{device.platform}</Pill>
                   </button>

@@ -1,6 +1,7 @@
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode,
 } from 'react';
+import { Logo } from './Logo';
 import {
   WebRpcClient, type Device, type FpsSample, type LogEntry, type NetworkEntry,
   type ProcessExit, type ProjectInfo,
@@ -92,7 +93,7 @@ export default function App(): ReactNode {
   if (!client) {
     return (
       <main className="flex h-screen flex-col items-center justify-center gap-3 bg-ink text-inktext">
-        <span className="font-display text-2xl text-accent">◆ rnctl</span>
+        <Logo className="w-56" />
         <span className="font-mono text-xs text-muted">connecting to daemon…</span>
       </main>
     );
@@ -223,8 +224,8 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
     <DashboardContext.Provider value={context}>
       <div className="flex h-screen flex-col overflow-hidden bg-ink text-inktext">
         <header className="flex h-14 shrink-0 items-center justify-between border-b border-line bg-surface px-5">
-          <div className="flex items-baseline gap-3">
-            <span className="font-display text-xl font-semibold tracking-tight text-accent">◆ rnctl</span>
+          <div className="flex items-center gap-4">
+            <Logo className="h-8" />
             <span className="hidden text-xs text-muted sm:inline">react native mission control</span>
           </div>
           <div className="flex items-center gap-4 font-mono text-xs text-muted">
@@ -245,13 +246,6 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
 
         <div className="flex min-h-0 flex-1">
           <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-surface">
-            <div className="border-b border-line px-5 py-4">
-              <div className="flex items-baseline gap-1.5">
-                <span className="font-display text-2xl leading-none text-accent">◆</span>
-                <span className="font-display text-2xl font-semibold tracking-tight text-inktext">rnctl</span>
-              </div>
-              <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.18em] text-muted">mission control</p>
-            </div>
             <nav className="flex-1 space-y-0.5 overflow-y-auto p-2.5">
               {navEntry(SCREENS[0])}
               <div className="ml-6 space-y-0.5 border-l border-line pl-3">
