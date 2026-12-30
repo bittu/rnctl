@@ -22,6 +22,11 @@
 - E2E artifacts are written to `.rnctl/e2e/`.
 
 ### Fixed
+- Terminal dashboard: storage sources and entries open with Enter, footers show the keys for the current screen, and network requests are reachable from the keyboard.
+- Log rows no longer repeat the date and process id; iOS app logs drop Apple framework chatter; colour codes and React Native's inspector notice are removed from JS output.
+- Device lists show the iOS version, with running devices first.
+- Frame sampling defaults to the project's app, and E2E runs show a readable summary.
+- An unresponsive emulator no longer hangs the storage app list or quick device actions.
 - Local plugins can import `@rnctl/sdk` without the app installing it.
 - Scaffolded plugins typecheck and build.
 - Creating an Android emulator picks the newest phone image and a Pixel profile.
