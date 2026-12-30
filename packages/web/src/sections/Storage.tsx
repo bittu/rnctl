@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import type { StorageApp, StorageEntry, StorageSource } from '../rpc';
 import { useDashboard } from '../App';
-import { Btn, Empty, Field, Panel, Pill, inputClass, cut, reasonText } from '../ui';
+import { Btn, Empty, Field, Panel, Pill, inputClass, reasonText } from '../ui';
 
 export default function StorageSection(): ReactNode {
   const { client, notify } = useDashboard();
@@ -144,7 +144,7 @@ export default function StorageSection(): ReactNode {
                       className={`w-full rounded px-3 py-2 text-left ${source?.id === item.id ? 'bg-raised' : 'hover:bg-surface'}`}>
                       <div className="flex items-center gap-2">
                         <Pill tone={item.available ? 'good' : 'muted'}>{item.kind}</Pill>
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-inktext">{cut(item.path, 42)}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-inktext">{item.path.split('/').slice(-2).join('/')}</span>
                       </div>
                       {!item.available && <p className="mt-1 text-[11px] text-warn">{item.reason ?? 'Unavailable'}</p>}
                     </button>
@@ -193,12 +193,12 @@ export default function StorageSection(): ReactNode {
                   {!confirming ? (
                     <div className="mt-3 flex items-center gap-2">
                       <Btn disabled={busy} onClick={() => setConfirming(true)}>Edit value…</Btn>
-                      <Btn tone="bad" disabled={busy} onClick={remove}>Delete key</Btn>
+                      <Btn tone="bad" disabled={busy} onClick={() => setConfirming(true)}>Delete key…</Btn>
                       <span className="text-[11px] text-muted">Writes and deletes require a confirmation step.</span>
                     </div>
                   ) : (
                     <div className="mt-3 space-y-2 rounded border border-warn/40 p-3">
-                      <p className="text-xs text-warn">This writes directly to the app&apos;s store. Type <code className="font-mono font-semibold">write</code> to confirm.</p>
+                      <p className="text-xs text-warn">This changes the app&apos;s store directly. Type <code className="font-mono font-semibold">write</code> to confirm.</p>
                       <div className="flex gap-2">
                         <input className={`${inputClass} max-w-xs`} value={confirmText} placeholder="write"
                           onChange={(event) => setConfirmText(event.target.value)} />

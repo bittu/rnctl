@@ -862,7 +862,7 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
             `source-${source.id}`,
             source.available ? (source.id === sourceId ? '▸' : ' ') : '⊘',
             source.kind,
-            source.available ? cut(source.path, 30) : cut(source.reason ?? 'unavailable', 30),
+            source.available ? `…/${source.path.split('/').slice(-2).join('/')}` : cut(source.reason ?? 'unavailable', 30),
             source.id === sourceId,
             source.available ? 'text' : 'muted',
             () => onSelectSource(source),
