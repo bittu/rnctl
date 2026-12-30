@@ -2101,12 +2101,17 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const groups = deviceGroups(devices.filter((device) => filter === 'all' || device.platform === filter));
   const ordered = groups.flatMap((group) => group.devices);
-  const selectedDevice = devices.find((device) => device.id === selectedId) ?? ordered[0];
+  // An emulator is listed by serial while running and by AVD name when off, so follow it by name.
+  const lastSelected = useRef<DeviceInfo | undefined>(undefined);
+  // Only a device that is on screen can be the target of an action.
+  const selectedDevice = ordered.find((device) => device.id === selectedId)
+    ?? ordered.find((device) => device.name === lastSelected.current?.name && device.platform === lastSelected.current?.platform)
+    ?? ordered[0];
+  lastSelected.current = selectedDevice;
 
   useEffect(() => {
-    if (ordered.length === 0) { if (selectedId !== null) setSelectedId(null); return; }
-    if (!ordered.some((device) => device.id === selectedId)) setSelectedId(ordered[0]!.id);
-  }, [ordered, selectedId]);
+    if (selectedDevice?.id !== selectedId) setSelectedId(selectedDevice?.id ?? null);
+  }, [selectedDevice?.id, selectedId]);
 
   useEffect(() => {
     const scripts = project?.scripts ?? [];

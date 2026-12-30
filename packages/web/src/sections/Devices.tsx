@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, useRef } from 'react';
 import type { Device, Platform } from '../rpc';
 import { useDashboard } from '../App';
 import { artifactUrl } from '../rpc';
@@ -34,7 +34,13 @@ export default function DevicesSection(): ReactNode {
           || (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })),
   }));
   const ordered = groups.flatMap((group) => group.devices);
-  const selected = ordered.find((device) => device.id === selectedId) ?? ordered[0];
+  // An emulator is listed by serial while running and by AVD name when off, so follow it by name.
+  const lastSelected = useRef<(typeof ordered)[number] | undefined>(undefined);
+  const selected = ordered.find((device) => device.id === selectedId)
+    ?? ordered.find((device) => device.name === lastSelected.current?.name && device.platform === lastSelected.current?.platform)
+    ?? ordered[0];
+  lastSelected.current = selected;
+  useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected?.id, selectedId]);
   const booted = visible.filter((device) => device.state === 'booted').length;
   const validPort = /^\d+$/.test(port) && Number(port) > 0;
   // The dashboard is local; the daemon still enforces the platform check itself.

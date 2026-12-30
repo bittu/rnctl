@@ -269,6 +269,7 @@ export default definePlugin({
         }
         if (device.state === 'booted') return { ok: true, message: `${device.name} is already running (${device.id})` };
         const avd = device.avd ?? device.id;
+        if (avd.startsWith('emulator-')) return { ok: false, message: `${avd} is no longer connected; refresh and boot the AVD by name` };
         let result = await startEmulator(avd, [], 'Emulator booted', 60000);
         if (!result.ok) {
           // A stale quick-boot snapshot leaves the emulator `offline` forever; a cold boot recovers it.
@@ -299,6 +300,10 @@ export default definePlugin({
         const result = device.platform === 'ios'
           ? iosOnly() ?? await run('xcrun', ['simctl', 'shutdown', device.id])
           : await run('adb', ['-s', device.id, 'emu', 'kill']);
+        // Refreshing before the emulator is gone would leave it listed under a serial that no longer exists.
+        if (result.ok && device.platform === 'android' && !await waitForExit(device.id)) {
+          return { ok: false, message: `${device.name} did not shut down` };
+        }
         if (result.ok) emitDeviceChange('device:shutdown', device.id, device.platform);
         return result;
       },
