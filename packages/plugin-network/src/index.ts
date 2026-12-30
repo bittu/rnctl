@@ -91,6 +91,17 @@ function installedVersion(cwd: string): string | undefined {
   }
 }
 
+/** CDP may base64 a body that is plain text (JSON from fetch, for one); only real binary stays encoded. */
+export function readableBody(body: { body?: string; base64Encoded?: boolean } | undefined): { body?: string; base64Encoded?: boolean } | undefined {
+  if (!body?.base64Encoded || body.body === undefined) return body;
+  try {
+    const text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(body.body, 'base64'));
+    return text.includes('\0') ? body : { body: text, base64Encoded: false };
+  } catch {
+    return body;
+  }
+}
+
 export default definePlugin({
   name: '@rnctl/plugin-network',
   version: '0.4.0',
@@ -385,7 +396,7 @@ export default definePlugin({
         if (!socket) return { available: false };
         const body = await request(socket, 'Network.getResponseBody', { requestId }) as
           { body?: string; base64Encoded?: boolean } | undefined;
-        return { available: true, ...body };
+        return { available: true, ...readableBody(body) };
       },
     });
   },
