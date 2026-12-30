@@ -8,6 +8,7 @@ export interface Device {
   name: string;
   platform: Platform;
   state: DeviceState;
+  os?: string;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

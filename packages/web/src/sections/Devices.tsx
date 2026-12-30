@@ -116,7 +116,7 @@ export default function DevicesSection(): ReactNode {
                     >
                       <span className={`h-2 w-2 shrink-0 rounded-full ${device.state === 'booted' ? 'bg-good' : 'bg-muted/60'}`} />
                       <span className="min-w-0 flex-1 truncate text-sm text-inktext">{device.name}</span>
-                      <span className="hidden font-mono text-[11px] text-muted sm:inline">{cut(device.id, 22)}</span>
+                      <span className="hidden font-mono text-[11px] text-muted sm:inline">{device.os ?? cut(device.id, 22)}</span>
                       <Pill tone={device.state === 'booted' ? 'good' : 'muted'}>{device.state}</Pill>
                     </button>
                   );

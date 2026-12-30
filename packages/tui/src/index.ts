@@ -167,6 +167,20 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'plugins', label: 'Plugins', key: '0' },
 ];
 
+/** Second footer line: the keys that do something on the current screen. */
+const SCREEN_HINTS: Record<ScreenId, string> = {
+  devices: 'Devices: b/p boot · c cold · e erase · n create · v reverse · f install · a run · I/A build',
+  logs: 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · f filter · w close · c clear',
+  metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
+  environment: 'Environment: checks refresh when you open this screen',
+  broadcast: 'Broadcast: r reload · k shake · d link · t dark',
+  storage: 'Storage: ↑↓ pick · Enter open/edit · Esc back',
+  perf: 'Perf: ↑↓ crash · Enter detail · s symbolicate · f FPS start/stop',
+  tweaks: 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · a/o air · z reset',
+  e2e: 'E2E: m/r/t fw · ↑↓ flow · d device · o OS · c cfg · Enter run · x cancel',
+  plugins: 'Plugins: ↑↓ panel · a/s/d/f/g/h actions · r refresh',
+};
+
 /** Flat, neutral near-black palette: every surface is a shade of grey, not blue. */
 const C = {
   accent: '#22d3ee',
@@ -278,7 +292,7 @@ function deviceRow(device: DeviceInfo, active: boolean, nameWidth: number, onSel
     },
     t(active ? '▸' : ' ', { fg: active ? C.accent : C.muted, shrink: true }),
     t(cut(device.name, nameWidth), { bold: active }),
-    t(device.platform === 'ios' ? 'iOS' : 'AND', { fg: active ? C.accent : C.muted, shrink: true }),
+    t(device.os ?? (device.platform === 'ios' ? 'iOS' : 'AND'), { fg: active ? C.accent : C.muted, shrink: true }),
     t(booted ? '· running' : '· shutdown', { fg: booted ? C.good : C.muted, shrink: true }),
   );
 }
@@ -1572,7 +1586,12 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const refreshStorageApps = (): void => {
     void client.call<{ apps: StorageApp[] }>('storage.apps', {})
-      .then((result) => { if (mounted.current) setStorageApps(result.apps); })
+      .then((result) => {
+        if (!mounted.current) return;
+        setStorageApps(result.apps);
+        // Something is always highlighted, so Enter works without an arrow press first.
+        setStorageApp((current) => current ?? (result.apps[0] ? appKey(result.apps[0]) : null));
+      })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.apps: ${reasonText(reason)}`, tone: 'bad' });
       });
@@ -1586,7 +1605,11 @@ function Dashboard({ client }: { client: RpcClient }) {
     setStorageEntries([]);
     setStorageEntryKey(null);
     void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform, device: app.device })
-      .then((result) => { if (mounted.current) setStorageSources(result.sources); })
+      .then((result) => {
+        if (!mounted.current) return;
+        setStorageSources(result.sources);
+        setStorageSource(result.sources[0]?.id ?? null);
+      })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.sources: ${reasonText(reason)}`, tone: 'bad' });
       });
@@ -2731,20 +2754,12 @@ function Dashboard({ client }: { client: RpcClient }) {
         justifyContent: 'center',
       },
       t(`${notice.tone === 'bad' ? '✗' : '›'} ${notice.text}`, { fg: C[notice.tone], truncate: true }),
-      t('1-9/←→ screens · ↑↓ · b/p/f/a/c/e/v/n device · r/k/d/t cast · s/x metro · q quit', {
+      t(`${active === 'logs' ? '←→/6-0' : '1-9/0/←→'} screens · ↑↓ · q quit`, {
         fg: C.muted,
         dim: true,
         truncate: true,
       }),
-      t(active === 'devices'
-        ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app · I/A build'
-        : active === 'tweaks'
-          ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · a/o air · z reset'
-          : active === 'broadcast'
-            ? 'Broadcast: r reload · k shake · d link · t dark'
-            : active === 'e2e'
-            ? 'E2E: m/r/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
-            : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
+      t(SCREEN_HINTS[active], {
         fg: C.muted,
         dim: true,
         truncate: true,

@@ -184,12 +184,15 @@ export default definePlugin({
     };
 
     const simulatorPredicate = async (device: string, app: string | undefined): Promise<string> => {
+      // Apple's own frameworks chatter constantly inside every app; keep only their errors.
+      const quiet = (process: string): string =>
+        `(${process}) AND (NOT (subsystem BEGINSWITH "com.apple.") OR messageType == error OR messageType == fault)`;
       if (app) {
         const { stdout, exitCode } = await ctx.processes.exec('xcrun', ['simctl', 'get_app_container', device, app]);
         const name = exitCode === 0 ? stdout.trim().split('/').pop()?.replace(/\.app$/, '') : undefined;
-        if (name) return `process == "${name.replace(/["\\]/g, '')}"`;
+        if (name) return quiet(`process == "${name.replace(/["\\]/g, '')}"`);
       }
-      return 'processImagePath CONTAINS "/Bundle/Application/"';
+      return quiet('processImagePath CONTAINS "/Bundle/Application/"');
     };
 
     ctx.registerRpc('logs.attach', {

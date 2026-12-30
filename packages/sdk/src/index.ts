@@ -10,6 +10,8 @@ export interface DeviceInfo {
   name: string;
   platform: Platform;
   state: DeviceState;
+  /** OS version such as `iOS 27.0`; iOS simulators only, to tell same-named devices apart. */
+  os?: string;
   /** Android emulators only: the AVD name, stable across boots (the adb serial is not). */
   avd?: string;
 }

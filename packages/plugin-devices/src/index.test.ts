@@ -23,7 +23,7 @@ const adbOutput = [
 describe('device parsers', () => {
   it('parses simctl JSON and skips unavailable devices', () => {
     expect(parseSimctl(simctlJson)).toEqual([
-      { id: 'IOS-1', name: 'iPhone 16', platform: 'ios', state: 'booted' },
+      { id: 'IOS-1', name: 'iPhone 16', platform: 'ios', state: 'booted', os: 'iOS 17.0' },
     ]);
   });
 

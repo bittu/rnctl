@@ -14,7 +14,9 @@ interface SimctlDevice {
 export function parseSimctl(output: string): DeviceInfo[] {
   const parsed = JSON.parse(output) as { devices?: Record<string, SimctlDevice[]> };
   const devices: DeviceInfo[] = [];
-  for (const list of Object.values(parsed.devices ?? {})) {
+  for (const [runtime, list] of Object.entries(parsed.devices ?? {})) {
+    const version = /SimRuntime\.([A-Za-z]+)-(.+)$/.exec(runtime);
+    const os = version ? `${version[1]} ${version[2]!.replaceAll('-', '.')}` : undefined;
     for (const device of list) {
       if (!device.udid || device.isAvailable === false) continue;
       devices.push({
@@ -22,6 +24,7 @@ export function parseSimctl(output: string): DeviceInfo[] {
         name: device.name ?? device.udid,
         platform: 'ios',
         state: device.state === 'Booted' ? 'booted' : 'shutdown',
+        ...(os ? { os } : {}),
       });
     }
   }
