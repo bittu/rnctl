@@ -1,7 +1,7 @@
 import { createElement, useKeyboard } from '@opentui/react';
 import { useEffect, useState, type ReactNode } from 'react';
 
-const ART = ['╭─╮ ╭─╮ ╭─╴ ╶┬╴ ╷  ', '├┬╯ │ │ │    │  │  ', '╵╰╴ ╵ ╵ ╰─╴  ╵  ╰─╴'];
+const ART = ['             ╷  ╷ ', '╭─╴ ╭─╮ ╭─╴ ╶┼╴ │ ', '╵   ╵ ╵ ╰─╴  ╰╴ ╰╴'];
 const PHONE = ['╭───╮', '│ ›_│', '╰───╯'];
 const COLORS = ['#f472b6', '#fbbf24', '#4ade80', '#22d3ee', '#a78bfa'];
 const INK = '#f1f5f9';
