@@ -137,7 +137,7 @@ describe('device actions', () => {
 
     expect(await rpcs.get('devices.reverse')!.handler({ id: 'emulator-5554', platform: 'android', port: 8081 }))
       .toMatchObject({ ok: true });
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'reverse', 'tcp:8081', 'tcp:8081']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'reverse', 'tcp:8081', 'tcp:8081'], { timeoutMs: 30_000 });
   });
 
   it('shuts down, installs and runs Android apps via adb', async () => {

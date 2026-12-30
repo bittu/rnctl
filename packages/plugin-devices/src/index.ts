@@ -107,7 +107,7 @@ export default definePlugin({
 
       if (process.platform === 'darwin') {
         try {
-          const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'list', 'devices', '-j']);
+          const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'list', 'devices', '-j'], { timeoutMs: 30_000 });
           // Running first, then newest OS: a long simulator list stays usable.
           devices.push(...parseSimctl(stdout).sort((x, y) => Number(y.state === 'booted') - Number(x.state === 'booted')
             || (y.os ?? '').localeCompare(x.os ?? '', undefined, { numeric: true })
@@ -119,7 +119,7 @@ export default definePlugin({
 
       let attached: DeviceInfo[] = [];
       try {
-        const { stdout } = await ctx.processes.exec('adb', ['devices', '-l']);
+        const { stdout } = await ctx.processes.exec('adb', ['devices', '-l'], { timeoutMs: 15_000 });
         attached = parseAdb(stdout);
       } catch (error) {
         ctx.logger.debug(`adb device discovery failed: ${String(error)}`);
@@ -134,7 +134,7 @@ export default definePlugin({
       devices.push(...attached);
 
       try {
-        const { stdout } = await ctx.processes.exec('emulator', ['-list-avds']);
+        const { stdout } = await ctx.processes.exec('emulator', ['-list-avds'], { timeoutMs: 15_000 });
         const running = new Set(attached.map((device) => device.avd));
         devices.push(...parseAvds(stdout).filter((avd) => !running.has(avd.id)).map((avd) => ({ ...avd, avd: avd.id })));
       } catch (error) {
@@ -196,9 +196,9 @@ export default definePlugin({
       return false;
     };
 
-    const run = async (command: string, args: string[]): Promise<ActionResult> => {
+    const run = async (command: string, args: string[], timeoutMs?: number): Promise<ActionResult> => {
       try {
-        const result = await ctx.processes.exec(command, args);
+        const result = await (timeoutMs ? ctx.processes.exec(command, args, { timeoutMs }) : ctx.processes.exec(command, args));
         const message = (result.stderr || result.stdout).trim().split('\n')[0] ?? 'done';
         return { ok: result.exitCode === 0, message: message.slice(0, 200) || 'done' };
       } catch (error) {
@@ -450,7 +450,8 @@ export default definePlugin({
       handler: async ({ id, platform, port }) => {
         const device = await resolveDevice(id, platform);
         if (device?.platform !== 'android') return { ok: false, message: 'adb reverse is Android-only' };
-        return run('adb', ['-s', device.id, 'reverse', `tcp:${port}`, `tcp:${port}`]);
+        // A wedged emulator never answers: say so quickly instead of leaving the dashboard busy.
+        return run('adb', ['-s', device.id, 'reverse', `tcp:${port}`, `tcp:${port}`], 30_000);
       },
     });
 
