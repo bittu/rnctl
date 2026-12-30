@@ -354,21 +354,24 @@ export default definePlugin({
     ctx.registerRpc('storage.apps', {
       inputSchema: z.object({}),
       handler: async () => {
-        const apps: StorageApp[] = [];
-        if (process.platform === 'darwin') {
+        // Each device is asked separately, so one that stops answering cannot hide the others.
+        const list = async (platform: 'ios' | 'android', device: string): Promise<StorageApp[]> => {
           try {
-            for (const device of await bootedSimulators()) {
-              const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'listapps', device]);
-              apps.push(...parseIosApps(stdout).map((id) => ({ id, platform: 'ios' as const, device })));
-            }
-          } catch { /* simctl unavailable */ }
-        }
-        try {
-          for (const device of await androidSerials()) {
-            const { stdout } = await ctx.processes.exec('adb', ['-s', device, 'shell', 'pm', 'list', 'packages', '-3']);
-            apps.push(...parseAndroidApps(stdout).map((id) => ({ id, platform: 'android' as const, device })));
+            const { stdout } = platform === 'ios'
+              ? await ctx.processes.exec('xcrun', ['simctl', 'listapps', device], { timeoutMs: 20_000 })
+              : await ctx.processes.exec('adb', ['-s', device, 'shell', 'pm', 'list', 'packages', '-3'], { timeoutMs: 15_000 });
+            const ids = platform === 'ios' ? parseIosApps(stdout) : parseAndroidApps(stdout);
+            return ids.map((id) => ({ id, platform, device }));
+          } catch {
+            return [];
           }
-        } catch { /* adb unavailable */ }
+        };
+        const simulators = process.platform === 'darwin' ? await bootedSimulators().catch(() => []) : [];
+        const serials = await androidSerials().catch(() => []);
+        const apps = (await Promise.all([
+          ...simulators.map((device) => list('ios', device)),
+          ...serials.map((device) => list('android', device)),
+        ])).flat();
         return { apps };
       },
     });
