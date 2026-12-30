@@ -208,7 +208,7 @@ export default function LogsSection(): ReactNode {
             <div key={entry.id} className="flex gap-2 border-b border-line/40 px-2 py-0.5 font-mono text-[11px] hover:bg-ink">
               <span className="shrink-0 text-muted">{clock(entry.timestamp)}</span>
               <span className={`w-11 shrink-0 uppercase ${LEVEL_CLASS[entry.level]}`}>{cut(entry.level, 5)}</span>
-              <span className="w-24 shrink-0 truncate text-muted">{cut(entry.source, 16)}</span>
+              <span className="w-16 shrink-0 truncate text-muted" title={entry.source}>{entry.source.replace(/^(logcat|simlog):(\w+)-\d+$/, '$2')}</span>
               <span className="min-w-0 break-all text-inktext" title={entry.message}>{shortMessage(entry.message)}</span>
             </div>
           ))}
