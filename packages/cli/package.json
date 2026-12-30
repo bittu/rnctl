@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/cli",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "One mission control for React Native",
   "type": "module",
   "bin": {

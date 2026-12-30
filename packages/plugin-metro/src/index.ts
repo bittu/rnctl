@@ -116,7 +116,7 @@ type StartResult = { started: boolean; pid?: number; message?: string };
 
 export default definePlugin({
   name: '@rnctl/plugin-metro',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Metro bundler and app build supervision',
   async setup(ctx) {
     const emit = (topic: string, payload: unknown): void => { void ctx.bus.emit(topic, payload); };

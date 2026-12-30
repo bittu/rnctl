@@ -44,7 +44,7 @@ async function bootedDevices(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-broadcast',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Broadcast actions to all booted React Native devices',
   async setup(ctx) {
     const dispatch = async (
