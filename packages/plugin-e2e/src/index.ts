@@ -97,6 +97,14 @@ function findScreenshots(dir: string): string[] {
 
 let cleanup: (() => void) | undefined;
 
+/** Runner output ends in tables and report paths; keep the lines that say what happened. */
+export function headline(output: string): string {
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((line) => line.trim().replace(/\s{2,}/g, ' '))
+    .filter((line) => /[A-Za-z]/.test(line) && !/^(Flow Status|TOTAL|[├└│])/.test(line));
+  const telling = lines.filter((line) => /✗|✘|❌|\b(error|failed|failure|not found|timeout|unable|could not)\b/i.test(line));
+  return (telling.length ? telling : lines).slice(0, 6).join('\n');
+}
+
 export default definePlugin({
   name: '@rnctl/plugin-e2e',
   version: '0.4.0',
@@ -116,6 +124,7 @@ export default definePlugin({
         run.state = event.code === 0 ? 'passed' : 'failed';
         run.finishedAt = Date.now();
         run.screenshots = findScreenshots(run.artifactsDir);
+        run.summary = run.summary && headline(run.summary);
         void ctx.bus.emit('e2e:run-finished', run);
       }),
       ctx.bus.on<ProcessOutput>('process:stdout', (event) => {

@@ -1557,17 +1557,19 @@ function Dashboard({ client }: { client: RpcClient }) {
     setNotice({ text: `${crash.platform}/${crash.kind} ${crash.app}: ${cut(detail, 90)}`, tone: 'warn' });
   };
 
-  const startFps = (app: string): void => {
-    void client.call<{ started: boolean; id?: string; reason?: string }>('perf.fpsStart', { app })
+  const startFps = (app?: string): void => {
+    void client.call<{ started: boolean; id?: string; reason?: string }>('perf.fpsStart', app ? { app } : {})
       .then((result) => {
         if (!mounted.current) return;
         if (!result.started) {
+          if (!app) startPrompt('perfApp');
           setNotice({ text: result.reason ?? 'FPS sampling could not start', tone: 'bad' });
           return;
         }
-        setFpsApp(app);
+        const sampled = result.id ?? app ?? null;
+        setFpsApp(sampled);
         setFpsStarted(true);
-        setNotice({ text: result.reason ?? `Sampling ${app}`, tone: 'good' });
+        setNotice({ text: result.reason ?? `Sampling ${sampled}`, tone: 'good' });
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `perf.fpsStart: ${reasonText(reason)}`, tone: 'bad' });
@@ -1589,9 +1591,7 @@ function Dashboard({ client }: { client: RpcClient }) {
     }
     const crash = perfCrashes?.find((item) => item.id === selectedCrashId);
     if (crash?.platform === 'ios') { setNotice({ text: 'FPS sampling is Android only', tone: 'warn' }); return; }
-    const app = fpsApp ?? crash?.app ?? project?.name;
-    if (!app) { startPrompt('perfApp'); return; }
-    startFps(app);
+    startFps(fpsApp ?? undefined);
   };
 
   const refreshStorageApps = (): void => {

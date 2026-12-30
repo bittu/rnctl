@@ -67,12 +67,12 @@ export default function PerfSection(): ReactNode {
         .catch((reason: unknown) => notify(`perf.fpsStop: ${reasonText(reason)}`, 'bad'));
       return;
     }
-    if (!fpsApp.trim()) { setMessage('Enter an Android package to sample.'); return; }
     setBusy(true);
-    void client.call<{ started: boolean; reason?: string }>('perf.fpsStart', { app: fpsApp.trim() })
+    const app = fpsApp.trim();
+    void client.call<{ started: boolean; id?: string; reason?: string }>('perf.fpsStart', app ? { app } : {})
       .then((result) => {
         setMessage(result.reason ?? null);
-        if (result.started) { setSampling(true); notify(`Sampling ${fpsApp.trim()}`, 'good'); }
+        if (result.started) { setSampling(true); setFpsApp(result.id ?? app); notify(`Sampling ${result.id ?? app}`, 'good'); }
         else notify(result.reason ?? 'FPS sampling could not start', 'warn');
       })
       .catch((reason: unknown) => notify(`perf.fpsStart: ${reasonText(reason)}`, 'bad'))

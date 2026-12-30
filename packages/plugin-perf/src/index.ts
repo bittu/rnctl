@@ -140,6 +140,12 @@ export default definePlugin({
   description: 'Crash collection, symbolication and frame-rate sampling',
   async setup(ctx: PluginContext) {
     // shortcut: native tombstones need adb root and CDP CPU tracing needs an exclusive debugger session.
+    /** The current project's ids, so system apps are never mistaken for the user's. */
+    const projectApps = async (): Promise<{ ios?: string; android?: string }> => {
+      const rpc = ctx.getRpc('project.info');
+      const info = await rpc?.handler(rpc.inputSchema.parse({})) as { appIds?: { ios?: string; android?: string } } | undefined;
+      return info?.appIds ?? {};
+    };
     const samples: FpsSample[] = [];
     let sampleId = 0;
 
@@ -162,6 +168,9 @@ export default definePlugin({
         if (platform !== 'android' && process.platform === 'darwin') {
           crashes.push(...readSimulatorCrashes(join(homedir(), 'Library', 'Logs', 'DiagnosticReports'), limit, app));
         }
+        const mine = Object.values(await projectApps().catch(() => ({})));
+        // Stable sort: the project's own crashes first, system processes after.
+        crashes.sort((a, b) => Number(mine.includes(b.app)) - Number(mine.includes(a.app)));
         return { crashes };
       },
     });
@@ -194,11 +203,14 @@ export default definePlugin({
 
     ctx.registerRpc('perf.fpsStart', {
       inputSchema: z.object({
-        app: z.string(),
+        /** Defaults to the current project's Android package. */
+        app: z.string().optional(),
         intervalMs: z.number().int().min(250).default(1000),
         device: z.string().optional(),
       }),
-      handler: async ({ app, intervalMs, device }) => {
+      handler: async ({ app: requested, intervalMs, device }) => {
+        const app = requested || (await projectApps()).android;
+        if (!app) return { started: false, reason: 'Enter an Android package to sample' };
         if (timer) return { started: true, id: app, reason: 'Already sampling' };
         const gfxinfo = [...(device ? ['-s', device] : []), 'shell', 'dumpsys', 'gfxinfo', shellQuote(app)];
         const poll = async (): Promise<void> => {
