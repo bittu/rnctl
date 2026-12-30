@@ -1,4 +1,4 @@
-import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
+import { definePlugin, shellQuote, z, type PluginContext } from '@rnctl/sdk';
 
 type Platform = 'ios' | 'android' | 'metro';
 
@@ -44,10 +44,9 @@ async function bootedDevices(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-broadcast',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Broadcast actions to all booted React Native devices',
   async setup(ctx) {
-    // shortcut: iOS JS reload needs a simulator UI bridge; Metro reload covers JS, Android uses input text.
     const dispatch = async (
       targets: Target[],
       commandFor: (target: Target) => { executable: string; args: string[] } | undefined,
@@ -71,18 +70,15 @@ export default definePlugin({
       return results;
     };
 
-    const reload = async (): Promise<{ results: ActionResult[]; sent: number }> => {
-      const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
-        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'input', 'text', 'rr'] }
-        : undefined);
-      try {
-        await ctx.processes.write('metro', 'r');
-        results.push({ id: 'metro', platform: 'metro', ok: true, message: 'Metro JS reloaded' });
-      } catch {
-        results.push({ id: 'metro', platform: 'metro', ok: false, message: 'Metro is not running' });
-      }
-      return { results, sent: results.filter((result) => result.ok).length };
+    /** Metro reaches every connected app on both platforms; its result is reported as-is. */
+    const viaMetro = async (method: 'metro.reload' | 'metro.devMenu'): Promise<{ results: ActionResult[]; sent: number }> => {
+      const rpc = ctx.getRpc(method);
+      const outcome = rpc
+        ? await rpc.handler({}) as { sent: boolean; message: string }
+        : { sent: false, message: 'The Metro plugin is not loaded' };
+      return { results: [{ id: 'metro', platform: 'metro', ok: outcome.sent, message: outcome.message }], sent: outcome.sent ? 1 : 0 };
     };
+    const reload = () => viaMetro('metro.reload');
 
     ctx.registerRpc('broadcast.reload', {
       inputSchema: z.object({}),
@@ -91,25 +87,20 @@ export default definePlugin({
 
     const deepLink = async (url: string) => {
       const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
-        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', url] }
+        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', shellQuote(url)] }
         : { executable: 'xcrun', args: ['simctl', 'openurl', target.id, url] });
       return { results, sent: results.filter((result) => result.ok).length };
     };
 
     const darkMode = async (enabled: boolean) => {
       const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
-        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'settings', 'put', 'secure', 'ui_night_mode', enabled ? '2' : '1'] }
+        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'cmd', 'uimode', 'night', enabled ? 'yes' : 'no'] }
         : { executable: 'xcrun', args: ['simctl', 'ui', target.id, 'appearance', enabled ? 'dark' : 'light'] });
       return { results, sent: results.filter((result) => result.ok).length };
     };
 
-    // shortcut: iOS simulator has no simctl shake command; Android uses the MENU keyevent for RN's dev menu.
-    const shake = async () => {
-      const results = await dispatch(await bootedDevices(ctx), (target) => target.platform === 'android'
-        ? { executable: 'adb', args: ['-s', target.id, 'shell', 'input', 'keyevent', '82'] }
-        : undefined);
-      return { results, sent: results.filter((result) => result.ok).length };
-    };
+    // Shaking opens React Native's dev menu, so ask Metro to open it directly.
+    const shake = () => viaMetro('metro.devMenu');
 
     ctx.registerRpc('broadcast.shake', {
       inputSchema: z.object({}),

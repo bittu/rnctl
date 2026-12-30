@@ -1,10 +1,29 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { extname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { RnctlPlugin } from '@rnctl/sdk';
 
 const LOCAL_EXTENSIONS = new Set(['.ts', '.mts', '.mjs', '.js']);
 const CONFIG_FILES = ['rnctl.config.ts', 'rnctl.config.mts', 'rnctl.config.mjs', 'rnctl.config.js'];
+
+const ownSdk = import.meta.resolve('@rnctl/sdk');
+
+// Project plugins import the SDK, which the app itself rarely installs; fall back to rnctl's copy.
+registerHooks({
+  resolve(specifier, context, next) {
+    try {
+      const resolved = next(specifier, context);
+      // Local TypeScript plugins are ES modules even when the app's package.json does not say so.
+      return /\/(\.rnctl\/plugins\/[^/]+|rnctl\.config)\.ts$/.test(resolved.url)
+        ? { ...resolved, format: 'module-typescript' }
+        : resolved;
+    } catch (error) {
+      if (specifier === '@rnctl/sdk') return { url: ownSdk, shortCircuit: true };
+      throw error;
+    }
+  },
+});
 
 function isPlugin(value: unknown): value is RnctlPlugin {
   if (!value || typeof value !== 'object') return false;

@@ -38,7 +38,7 @@ describe('plugin-broadcast', () => {
     const result = await rpcs.get('broadcast.deepLink')!.handler({ url: 'myapp://home' }) as { sent: number };
     expect(result.sent).toBe(expectedSent);
     expect(exec).toHaveBeenCalledWith('adb', [
-      '-s', 'emulator-5554', 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', 'myapp://home',
+      '-s', 'emulator-5554', 'shell', 'am', 'start', '-a', 'android.intent.action.VIEW', '-d', "'myapp://home'",
     ]);
     if (process.platform === 'darwin') {
       expect(exec).toHaveBeenCalledWith('xcrun', ['simctl', 'openurl', 'IOS-1', 'myapp://home']);
@@ -50,26 +50,19 @@ describe('plugin-broadcast', () => {
     await plugin.setup(ctx);
     const result = await rpcs.get('broadcast.darkMode')!.handler({ enabled: true }) as { sent: number };
     expect(result.sent).toBe(expectedSent);
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'settings', 'put', 'secure', 'ui_night_mode', '2']);
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'cmd', 'uimode', 'night', 'yes']);
     if (process.platform === 'darwin') {
       expect(exec).toHaveBeenCalledWith('xcrun', ['simctl', 'ui', 'IOS-1', 'appearance', 'dark']);
     }
   });
 
-  it('shakes Android devices via the MENU keyevent', async () => {
-    const { ctx, rpcs, exec } = setup();
+  it('reports exactly what Metro reports for reload and shake', async () => {
+    const { ctx, rpcs } = setup();
+    Object.assign(ctx, {
+      getRpc: (method: string) => ({ handler: async () => ({ sent: method === 'metro.reload', message: method }) }),
+    });
     await plugin.setup(ctx);
-    const result = await rpcs.get('broadcast.shake')!.handler({}) as { sent: number };
-    expect(result.sent).toBe(1);
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'input', 'keyevent', '82']);
-  });
-
-  it('reloads Metro and Android apps', async () => {
-    const { ctx, rpcs, exec, write } = setup();
-    await plugin.setup(ctx);
-    const result = await rpcs.get('broadcast.reload')!.handler({}) as { sent: number };
-    expect(result.sent).toBe(2);
-    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'input', 'text', 'rr']);
-    expect(write).toHaveBeenCalledWith('metro', 'r');
+    expect(await rpcs.get('broadcast.reload')!.handler({})).toMatchObject({ sent: 1 });
+    expect(await rpcs.get('broadcast.shake')!.handler({})).toMatchObject({ sent: 0, results: [{ ok: false }] });
   });
 });

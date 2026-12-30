@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { parseGfxInfo, parseLogcatCrashes } from './index.js';
+import plugin, { parseGfxInfo, parseLogcatCrashes, readSimulatorCrashes } from './index.js';
 
 describe('perf parsers', () => {
   it('splits logcat crash blocks and finds Hermes frames', () => {
@@ -82,12 +85,27 @@ describe('plugin-perf', () => {
     expect(await rpcs.get('perf.fpsStart')!.handler({ app: 'com.example', intervalMs: 60000 }))
       .toMatchObject({ started: true });
     const result = await rpcs.get('perf.fpsSamples')!.handler({ limit: 10 }) as {
-      samples: Array<{ app: string; jankyPct?: number; uiFps?: number }>;
+      samples: Array<{ app: string; jankyPct?: number; frames?: number }>;
     };
     expect(result.samples).toHaveLength(1);
     expect(result.samples[0].app).toBe('com.example');
     expect(result.samples[0].jankyPct).toBe(10);
     expect(emitted.some((event) => event.topic === 'perf:fps-sample')).toBe(true);
     expect(await rpcs.get('perf.fpsStop')!.handler({})).toEqual({ stopped: true });
+  });
+});
+
+describe('simulator crash reports', () => {
+  it('returns simulator app crashes and ignores other macOS apps', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'rnctl-ips-'));
+    try {
+      writeFileSync(join(dir, 'App.ips'), '{"app_name":"Demo","bundleID":"com.demo"}\n{"procPath":"\\/x\\/CoreSimulator\\/Devices\\/1\\/Demo","exception":{"type":"EXC_CRASH","signal":"SIGABRT"}}');
+      writeFileSync(join(dir, 'Finder.ips'), '{"app_name":"Finder"}\n{"procPath":"/System/Finder"}');
+      const crashes = readSimulatorCrashes(dir, 10);
+      expect(crashes.map((crash) => crash.app)).toEqual(['com.demo']);
+      expect(crashes[0]!.excerpt).toContain('EXC_CRASH SIGABRT');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

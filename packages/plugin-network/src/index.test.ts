@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
 import plugin, { isSupportedVersion } from './index.js';
+import { WebSocketServer } from 'ws';
 
 describe('version gate', () => {
   it('requires React Native 0.83 or newer', () => {
@@ -34,6 +35,40 @@ describe('plugin-network', () => {
       expect(result.reason).toContain('0.83');
     } finally {
       cwdSpy.mockRestore();
+    }
+  });
+});
+
+describe('sharing the app with another debugger', () => {
+  it('stays away after being replaced, and reclaims only when asked', async () => {
+    const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
+    await new Promise((resolve) => { server.once('listening', resolve); });
+    let connections = 0;
+    server.on('connection', (socket) => {
+      connections += 1;
+      if (connections === 1) setTimeout(() => socket.close(1000, '[NEW_DEBUGGER_OPENED] taken'), 20);
+    });
+    const url = `ws://127.0.0.1:${(server.address() as { port: number }).port}`;
+    vi.stubGlobal('fetch', vi.fn(async () => ({ json: async () => [{ id: 't1', webSocketDebuggerUrl: url }] })));
+    const rpcs = new Map<string, RpcMethod>();
+    const ctx = {
+      bus: { on: vi.fn(), off: vi.fn(), emit: vi.fn(), onAny: vi.fn() },
+      logger: { debug: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+      registerRpc: (name: string, method: RpcMethod) => { rpcs.set(name, method); },
+      registerCommand: vi.fn(),
+    } as unknown as PluginContext;
+    try {
+      await plugin.setup(ctx);
+      await rpcs.get('network.attach')!.handler({ port: 8081, takeover: false });
+      await new Promise((resolve) => { setTimeout(resolve, 100); });
+      await rpcs.get('network.attach')!.handler({ port: 8081, takeover: false });
+      expect(connections).toBe(1);
+      await rpcs.get('network.attach')!.handler({ port: 8081, takeover: true });
+      expect(connections).toBe(2);
+    } finally {
+      await rpcs.get('network.detach')?.handler({});
+      vi.unstubAllGlobals();
+      server.close();
     }
   });
 });

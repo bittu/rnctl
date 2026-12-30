@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, useRef } from 'react';
 import type { Device, Platform } from '../rpc';
 import { useDashboard } from '../App';
+import { artifactUrl } from '../rpc';
 import { Btn, Empty, Field, KV, Pill, Panel, TONE_CLASS, cut, inputClass, reasonText } from '../ui';
 
 interface Result { ok: boolean; message: string }
@@ -16,6 +17,9 @@ export default function DevicesSection(): ReactNode {
   const [eraseText, setEraseText] = useState('');
   const [port, setPort] = useState('8081');
   const [recordSec, setRecordSec] = useState('10');
+  const [defaultApps, setDefaultApps] = useState<Partial<Record<Platform, string>>>({});
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  const [uninstallArmed, setUninstallArmed] = useState(false);
   const [createPlatform, setCreatePlatform] = useState<Platform>('ios');
   const [createName, setCreateName] = useState('');
   const [createType, setCreateType] = useState('');
@@ -25,10 +29,18 @@ export default function DevicesSection(): ReactNode {
   const groups: Array<{ platform: Platform; devices: Device[] }> = (['ios', 'android'] as const).map((platform) => ({
     platform,
     devices: visible.filter((device) => device.platform === platform)
-      .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted') || a.name.localeCompare(b.name)),
+      .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted')
+          // Newest OS first, then by name.
+          || (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })),
   }));
   const ordered = groups.flatMap((group) => group.devices);
-  const selected = ordered.find((device) => device.id === selectedId) ?? ordered[0];
+  // An emulator is listed by serial while running and by AVD name when off, so follow it by name.
+  const lastSelected = useRef<(typeof ordered)[number] | undefined>(undefined);
+  const selected = ordered.find((device) => device.id === selectedId)
+    ?? ordered.find((device) => device.name === lastSelected.current?.name && device.platform === lastSelected.current?.platform)
+    ?? ordered[0];
+  lastSelected.current = selected;
+  useEffect(() => { if (selected && selected.id !== selectedId) setSelectedId(selected.id); }, [selected?.id, selectedId]);
   const booted = visible.filter((device) => device.state === 'booted').length;
   const validPort = /^\d+$/.test(port) && Number(port) > 0;
   // The dashboard is local; the daemon still enforces the platform check itself.
@@ -38,7 +50,14 @@ export default function DevicesSection(): ReactNode {
 
   useEffect(() => { refreshDevices(); }, [refreshDevices]);
   // Never let an armed erase follow a changed selection.
-  useEffect(() => { setEraseArmed(false); setEraseText(''); }, [selected?.id]);
+  useEffect(() => { setEraseArmed(false); setEraseText(''); setDeleteArmed(false); setUninstallArmed(false); }, [selected?.id]);
+  useEffect(() => {
+    void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+      .then((info) => setDefaultApps(info.appIds ?? {}))
+      .catch(() => { /* the field still accepts a typed id */ });
+  }, [client]);
+  // An empty field means the project's own app.
+  const appId = app.trim() || (selected ? defaultApps[selected.platform] ?? '' : '');
 
   const invoke = async (method: string, params: Record<string, unknown>, label: string, after?: () => void): Promise<void> => {
     setBusy(true);
@@ -115,7 +134,7 @@ export default function DevicesSection(): ReactNode {
                     >
                       <span className={`h-2 w-2 shrink-0 rounded-full ${device.state === 'booted' ? 'bg-good' : 'bg-muted/60'}`} />
                       <span className="min-w-0 flex-1 truncate text-sm text-inktext">{device.name}</span>
-                      <span className="hidden font-mono text-[11px] text-muted sm:inline">{cut(device.id, 22)}</span>
+                      <span className="hidden font-mono text-[11px] text-muted sm:inline">{device.os ?? cut(device.id, 22)}</span>
                       <Pill tone={device.state === 'booted' ? 'good' : 'muted'}>{device.state}</Pill>
                     </button>
                   );
@@ -158,6 +177,12 @@ export default function DevicesSection(): ReactNode {
                   onClick={() => { setResult(null); setEraseText(''); setEraseArmed(true); }}>
                   Erase…
                 </Btn>
+                {deleteArmed
+                  ? <Btn solid tone="bad" disabled={busy}
+                      onClick={() => { setDeleteArmed(false); void invoke('devices.delete', { id: selected.id, platform: selected.platform }, 'Delete device', refreshDevices); }}>
+                      Confirm delete {cut(selected.name, 24)}
+                    </Btn>
+                  : <Btn tone="bad" disabled={busy} onClick={() => setDeleteArmed(true)}>Delete device…</Btn>}
                 <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload JS</Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
                 <Btn solid tone="accent" disabled={busy || iosIssue !== null} title={iosIssue ?? 'Build and launch on the selected iOS device'}
@@ -203,13 +228,21 @@ export default function DevicesSection(): ReactNode {
                     </Btn>
                   </div>
                 </Field>
-                <Field label="Run app" hint="Bundle identifier or Android package">
-                  <div className="flex gap-2">
-                    <input className={inputClass} value={app} onChange={(event) => setApp(event.target.value)}
-                      placeholder="com.example.app" />
-                    <Btn disabled={busy || !app} onClick={() => void invoke('devices.runApp', { id: selected.id, platform: selected.platform, app }, 'Run')}>
+                <Field label="App" hint="Bundle identifier or Android package">
+                  <div className="flex flex-wrap gap-2">
+                    <input className={inputClass} value={app} aria-label="App id" onChange={(event) => { setApp(event.target.value); setUninstallArmed(false); }}
+                      placeholder={defaultApps[selected.platform] ?? 'com.example.app'} />
+                    <Btn disabled={busy || !appId} onClick={() => void invoke('devices.runApp', { id: selected.id, platform: selected.platform, app: appId }, 'Run')}>
                       Run
                     </Btn>
+                    <Btn tone="warn" disabled={busy || !appId} onClick={() => void invoke('devices.stopApp', { id: selected.id, platform: selected.platform, app: appId }, 'Stop app')}>
+                      Stop app
+                    </Btn>
+                    {uninstallArmed
+                      ? <Btn solid tone="bad" disabled={busy} onClick={() => { setUninstallArmed(false); void invoke('devices.uninstallApp', { id: selected.id, platform: selected.platform, app: appId }, 'Uninstall'); }}>
+                          Confirm uninstall {cut(appId, 24)}
+                        </Btn>
+                      : <Btn tone="bad" disabled={busy || !appId} onClick={() => setUninstallArmed(true)}>Uninstall…</Btn>}
                   </div>
                 </Field>
                 <Field label="Reverse port" hint="Forward a device TCP port to the host (Android only)">
@@ -278,7 +311,7 @@ export default function DevicesSection(): ReactNode {
               <p className="text-xs text-muted">No recordings yet.</p>
             ) : recordings.map((recording) => (
               <div key={recording.path} className="space-y-1">
-                <video src={`/api/artifact?path=${encodeURIComponent(recording.path)}`} controls
+                <video src={artifactUrl(recording.path)} controls
                   className="w-full rounded border border-line bg-ink" />
                 <p className="break-all font-mono text-[10px] text-muted">
                   {recording.platform} · {new Date(recording.at).toLocaleTimeString()} · {recording.path}

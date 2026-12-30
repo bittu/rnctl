@@ -29,13 +29,14 @@ pnpm install && pnpm build
 node packages/cli/dist/bin.js
 ```
 
-Both dashboards show the same nine sections: **Devices, Logs, Metro, Environment, Broadcast, Storage, Perf, Tweaks, E2E**. The terminal UI is OpenTUI (mouse + keyboard); `rnctl web` opens the browser dashboard on the same live daemon.
+Both dashboards show the same ten sections: **Devices, Logs, Metro, Environment, Broadcast, Storage, Perf, Tweaks, E2E, Plugins**. The terminal UI is OpenTUI (mouse + keyboard); `rnctl web` opens the browser dashboard on the same live daemon.
 
 ## CLI commands
 
 ```sh
 rnctl                     # terminal dashboard
 rnctl web                 # browser dashboard
+rnctl stop                # stop the background daemon and everything it started
 rnctl up                  # start Metro + dashboard
 rnctl devices             # list simulators / emulators
 rnctl metro start|stop    # control Metro
@@ -46,31 +47,51 @@ rnctl mcp                 # MCP server (stdio) for Claude Code / Cursor / Windsu
 rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 ```
 
+Plugins can add RPC methods, commands, dashboard panels and MCP tools. See [docs/plugins.md](./docs/plugins.md).
+
+## How it works
+
+The first command that needs it starts one background daemon per project. The terminal dashboard, web dashboard, CLI and MCP server are all clients of that daemon, so Metro, log streams and builds keep running when you close a dashboard.
+
+- `rnctl stop` ends the daemon, Metro, log streams, builds and any emulator it launched. Simulators stay booted.
+- State and logs live in `~/.rnctl/daemons/`; storage backups in `~/.rnctl/backups/`.
+- The daemon listens on loopback only and requires a per-run token. `rnctl web` prints a URL that carries it, so treat that URL as a secret. See [SECURITY.md](./SECURITY.md).
+- Project plugins in `./.rnctl/plugins/` and `rnctl.config.ts` run as code. Set `RNCTL_NO_PLUGINS=1` when opening a repository you do not trust.
+
 ## Capability matrix
 
 | Capability | iOS | Android |
 | :--- | :--- | :--- |
 | Boot / cold boot / shutdown / create | ✅ | ✅ |
-| Erase (factory reset) | ✅ | ❌ recreate the AVD instead |
+| Erase (factory reset) | ✅ | ✅ emulators only |
+| Delete device | ✅ | ✅ emulators only |
+| Stop / uninstall app | ✅ | ✅ |
 | Install & run app, screenshot, `adb reverse` | ✅ / ✅ / ✅ / — | ✅ / ✅ / ✅ / ✅ |
-| Screen recording + playback | ✅ | ✅ (needs a working emulator encoder) |
-| Metro start/stop/restart/reload | ✅ | ✅ |
-| Expo projects (`expo start`) | ✅ | ✅ |
-| Dev menu | ⚠️ no CLI trigger | ✅ (MENU keyevent) |
+| Screen recording | ✅ | ✅ (needs a working emulator encoder) |
+| Metro start / stop / reload / dev menu | ✅ | ✅ |
+| Open React Native DevTools (debugger, element inspector) | ✅ (`j` in the terminal UI) | ✅ |
 | Build & launch (`run-ios` / `run-android`) | ✅ | ✅ |
-| Unified logs + live tail (level/regex/PID) | ✅ | ✅ |
+| Native logs + JS `console` output | ✅ | ✅ |
+| Native logs filtered to your app (changeable, `*` for all) | ✅ | ✅ |
 | Network capture (HTTP(S), bodies, copy as cURL) | ✅ RN 0.83+ | ✅ RN 0.83+ |
 | WebSocket frames | ❌ RN Network-domain limit | ❌ same |
-| Storage: AsyncStorage / SQLite read + confirmed write | ✅ | ✅ |
-| Storage: MMKV read / write / delete | ✅ | ✅ |
-| Storage: SecureStore / Keychain | ❌ unsupported | ❌ unsupported |
-| Frame rate sampling | ❌ | ✅ (`gfxinfo`) |
-| Crash collection + JS symbolication | ✅ | ✅ |
-| Tweaks: location, appearance, status bar, network, battery, airplane | ✅ | ✅ |
-| Mock push | ✅ | ❌ needs root/FCM |
-| Broadcast: reload, deep link, dark mode | ✅ | ✅ |
-| Broadcast: shake | ❌ | ✅ |
-| E2E: Maestro / maestro-runner / Detox | ✅ | ✅ |
+| Storage: AsyncStorage read / write / delete | ✅ | ✅ (debuggable builds) |
+| Storage: generic SQLite | ✅ | ✅ (debuggable builds) |
+| Storage: MMKV read / write / delete | ✅ | ✅ (debuggable builds) |
+| Storage: SecureStore / Keychain | ❌ | ❌ |
+| Frame and jank sampling | ❌ | ✅ (`gfxinfo`) |
+| Memory / CPU usage | ✅ | ✅ |
+| Crash collection, JS symbolication | ✅ | ✅ |
+| Tweaks | location and GPS routes, appearance, status bar (airplane mode is status bar only) | location and GPS routes, appearance, network, battery, airplane |
+| Mock push | ✅ (the app must have notification permission) | ❌ needs root/FCM |
+| Broadcast: reload, shake / dev menu, deep link, dark mode | ✅ | ✅ |
+| E2E: Maestro | ✅ | ✅ (see note below) |
+| E2E: maestro-runner | ✅ | ⚠️ element matching failed (see note below) |
+| E2E: Detox | ⚠️ not verified | ⚠️ not verified |
+
+Verified on an iPhone 18 Pro simulator (iOS 27) and a Pixel 9 emulator (Android 15) with a bare React Native 0.89 app and an Expo SDK 58 app. GPS route playback on Android is covered by tests only. Physical devices, Linux hosts and Windows are not verified.
+
+**Expo:** `expo/fetch` requests do not reach the network inspector. Start the app with `EXPO_PUBLIC_USE_RN_FETCH=1` to see them.
 
 ## MCP for AI agents
 
@@ -78,22 +99,25 @@ rnctl plugin create <name>  # scaffold a publishable rnctl-plugin-<name>
 
 ## E2E flows
 
-Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discovers them and runs them against a booted device, reporting pass/fail and screenshots. `maestro-runner` (single-binary, no JVM) is recommended; official Maestro and Detox also work.
+Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discovers them and runs them against a booted device, reporting pass/fail and screenshots. `maestro-runner` (single-binary, no JVM) is recommended; it is what rnctl looks for alongside official Maestro and Detox.
 
-> **Note:** on React Native 0.89 (bridgeless), current runner drivers can fail to match RN text/`testID` elements in `assertVisible`/`tapOn` even though the node exists in the view hierarchy. `launchApp`, `takeScreenshot` and tap-by-coordinate steps work. This is an upstream runner/React Native interop issue, not an rnctl bug; rnctl still reports the run, exit code and reports correctly.
+> **Android notes:** maestro-runner 1.1.31 on an Android 15 emulator failed to find an element that `uiautomator` could see; prefer official Maestro there. A debug build also loads its JS bundle from Metro at launch, which can take minutes on an emulator, so wait with `extendedWaitUntil` or test a release build.
 
 ## Troubleshooting
 
-- **"No rnctl daemon found"** — start one first (`rnctl` or `rnctl web`); commands talk to a local daemon.
+- **Daemon problems** — check `~/.rnctl/daemons/daemon.log`, then `rnctl stop` and run your command again.
+- **Android storage says the app is not debuggable** — `run-as` only works on debug builds.
 - **Metro port 8081 in use** — rnctl refuses to spawn a duplicate and tells you Metro is already running; stop the other instance or reuse its dashboard.
 - **Android install fails right after boot** — wait a few seconds for the package manager to settle, then retry.
 - **iOS actions on Linux/Windows** — iOS device control is macOS-only; Android works everywhere.
 - **Network inspector unavailable** — needs React Native 0.83+ and a connected app; check `rnctl` → Logs → Network.
 
+More in [docs/troubleshooting.md](./docs/troubleshooting.md).
+
 ## Known limitations
 
-SecureStore/Keychain is not supported; MMKV encrypted stores need the app's encryption key supplied in the storage explorer; iOS frame-rate sampling and the iOS dev-menu trigger are unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android factory wipe is unsupported (recreate the AVD). See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
+SecureStore/Keychain is not supported; MMKV encrypted stores need the app's encryption key supplied in the storage explorer; iOS frame-rate sampling is unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android mock push is unsupported. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 
 ## Development
 
-Architecture and conventions live in [AGENTS.md](./AGENTS.md). Verify changes with `pnpm typecheck`, `pnpm build` and `pnpm test`.
+Architecture and conventions live in [AGENTS.md](./AGENTS.md). Verify changes with `pnpm typecheck`, `pnpm build` and `pnpm test`. Releases follow [docs/releasing.md](./docs/releasing.md).

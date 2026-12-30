@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-mcp",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Local MCP server exposing rnctl state and actions to AI agents",
   "type": "module",
   "main": "./dist/index.js",

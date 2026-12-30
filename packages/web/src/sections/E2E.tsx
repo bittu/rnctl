@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import type { E2eFlow, E2eRun, E2eRunStarted, FrameworkId, FrameworkInfo, Platform } from '../rpc';
 import { useDashboard } from '../App';
+import { artifactUrl } from '../rpc';
 import { Btn, Empty, Field, KV, Panel, Pill, cut, inputClass, reasonText, type Tone } from '../ui';
 
 const stateTone = (state: E2eRun['state']): Tone =>
@@ -250,9 +251,9 @@ export default function E2ESection(): ReactNode {
               ) : (
                 <div className="grid grid-cols-2 gap-2 md:grid-cols-3">
                   {details.screenshots.map((path) => (
-                    <a key={path} href={`/api/artifact?path=${encodeURIComponent(path)}`} target="_blank" rel="noreferrer"
+                    <a key={path} href={artifactUrl(path)} target="_blank" rel="noreferrer"
                       title={path} className="block overflow-hidden rounded border border-line hover:border-accent">
-                      <img src={`/api/artifact?path=${encodeURIComponent(path)}`} alt={path.split('/').pop() ?? path}
+                      <img src={artifactUrl(path)} alt={path.split('/').pop() ?? path}
                         className="h-28 w-full bg-ink object-cover" loading="lazy" />
                     </a>
                   ))}

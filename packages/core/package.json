@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/core",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "rnctl background daemon, event bus and process supervisor",
   "type": "module",
   "main": "./dist/index.js",
@@ -37,6 +37,6 @@
   },
   "homepage": "https://github.com/bittu/rnctl#readme",
   "engines": {
-    "node": ">=20"
+    "node": ">=26.4.0"
   }
 }

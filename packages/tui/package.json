@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/tui",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "description": "Ink terminal dashboard for rnctl",
   "type": "module",
   "main": "./dist/index.js",

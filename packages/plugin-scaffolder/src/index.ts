@@ -7,10 +7,10 @@ const VALID_NAME = /^[a-z][a-z0-9-]*$/;
 
 export default definePlugin({
   name: '@rnctl/plugin-scaffolder',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Scaffold publishable rnctl-plugin-* packages',
   async setup(ctx) {
-    // shortcut: templates target pnpm + tsup; generated packages can be adapted to other toolchains.
+    // shortcut: templates target pnpm + tsdown; generated packages can be adapted to other toolchains.
     ctx.registerCommand({
       name: 'plugin',
       description: 'Create a plugin (plugin create <name>)',

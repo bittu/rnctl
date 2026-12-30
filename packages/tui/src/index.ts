@@ -9,6 +9,7 @@
  * i environment · broadcast: r/d/t · tweaks: ↑↓ target, letter actions ·
  * e2e: m/t framework, ↑↓ flow, Enter run, x cancel · q/Ctrl+C quit.
  */
+import { PluginsScreen } from './plugins.js';
 import {
   createCliRenderer,
   createTextAttributes,
@@ -22,13 +23,13 @@ import type { DeviceInfo, LogEntry, ProcessExit } from '@rnctl/sdk';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Tone = 'accent' | 'good' | 'warn' | 'bad' | 'muted' | 'text';
-type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e';
+type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e' | 'plugins';
 type DeviceFilter = 'all' | 'ios' | 'android';
 type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
 type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSourcemap' | 'perfStack' | 'perfApp'
   | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig'
-  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter';
+  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter' | 'logApp' | 'stopApp' | 'uninstallApp' | 'deviceDelete';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
 interface MetroRunResult { started: boolean; message?: string; pid?: number }
@@ -49,10 +50,15 @@ interface LogSession {
   source: LogSourceId;
   label: string;
   entries: LogEntry[];
+  /** Native tabs: the app whose logs are shown (`*` for all), and the project's own. */
+  app?: string;
+  defaultApp?: string;
 }
-interface AttachResult { sessionId: string; started: boolean; message: string }
+interface AttachResult { sessionId: string; started: boolean; message: string; app?: string; defaultApp?: string }
 interface NetworkStatus { available: boolean; reason?: string; targets: number; attached: boolean }
-interface StorageApp { id: string; platform: Platform }
+interface StorageApp { id: string; platform: Platform; device: string }
+/** The same bundle id can exist on both platforms and on several devices. */
+const appKey = (app: StorageApp): string => `${app.platform}:${app.device}:${app.id}`;
 type StorageKind = 'asyncstorage-json' | 'asyncstorage-sqlite' | 'sqlite' | 'mmkv';
 interface StorageSourceInfo { id: string; kind: StorageKind; path: string; available: boolean; reason?: string }
 interface StorageEntry { key: string; value: string }
@@ -71,7 +77,7 @@ interface FpsSample {
   timestamp: number;
   platform: 'android';
   app: string;
-  uiFps?: number;
+  frames?: number;
   jankyPct?: number;
   p90Ms?: number;
   p95Ms?: number;
@@ -90,7 +96,7 @@ interface NetworkEntry {
   responseHeaders: Record<string, string>;
   errorText?: string;
 }
-interface TweakDevice { id: string; platform: Platform; state?: string; booted?: boolean; isEmulator?: boolean }
+interface TweakDevice { id: string; name?: string; platform: Platform; state?: string; booted?: boolean; isEmulator?: boolean }
 interface TweakResult { id: string; platform: Platform; ok: boolean; message: string; status: 'applied' | 'unavailable' | 'error' }
 interface TweakHistoryItem { label: string; result: TweakResult }
 type TweakAction = 'location' | 'dark' | 'light' | 'statusBar' | 'network' | 'battery' | 'push' | 'airplaneOn' | 'airplaneOff' | 'reset';
@@ -114,7 +120,7 @@ interface E2eRun {
 }
 
 const TWEAK_ACTIONS: ReadonlyArray<{ id: TweakAction; label: string; key: string }> = [
-  { id: 'location', label: 'Location lat,lon', key: 'g' },
+  { id: 'location', label: 'Location or route', key: 'g' },
   { id: 'dark', label: 'Dark mode', key: 'd' },
   { id: 'light', label: 'Light mode', key: 'l' },
   { id: 'statusBar', label: 'Clean status bar', key: 's' },
@@ -149,7 +155,7 @@ function oneLine(value: string | undefined, max: number): string {
 const MAX_LOGS = 200;
 const NETWORK_SESSION_ID = 'network';
 const DEVICE_REFRESH_METHODS = new Set([
-  'devices.boot', 'devices.shutdown', 'devices.coldBoot', 'devices.erase', 'devices.create',
+  'devices.boot', 'devices.shutdown', 'devices.coldBoot', 'devices.erase', 'devices.create', 'devices.delete',
 ]);
 const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'devices', label: 'Devices', key: '1' },
@@ -161,7 +167,22 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'perf', label: 'Perf', key: '7' },
   { id: 'tweaks', label: 'Tweaks', key: '8' },
   { id: 'e2e', label: 'E2E', key: '9' },
+  { id: 'plugins', label: 'Plugins', key: '0' },
 ];
+
+/** Second footer line: the keys that do something on the current screen. */
+const SCREEN_HINTS: Record<ScreenId, string> = {
+  devices: 'Devices: b/p boot · c cold · e erase · n new · z delete · v reverse · f install · a run · y stop · u uninstall · I/A build',
+  logs: 'Logs: 1-5 source · a app · u app default · f regex · Tab tabs · w close · c clear',
+  metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
+  environment: 'Environment: checks refresh when you open this screen',
+  broadcast: 'Broadcast: r reload · k shake · d link · t dark',
+  storage: 'Storage: ↑↓ pick · Enter open/edit · Esc back',
+  perf: 'Perf: ↑↓ crash · Enter detail · s symbolicate · f FPS start/stop',
+  tweaks: 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · a/o air · z reset',
+  e2e: 'E2E: m/r/t fw · ↑↓ flow · d device · o OS · c cfg · Enter run · x cancel',
+  plugins: 'Plugins: ↑↓ panel · a/s/d/f/g/h actions · r refresh',
+};
 
 /** Flat, neutral near-black palette: every surface is a shade of grey, not blue. */
 const C = {
@@ -247,7 +268,9 @@ function deviceGroups(devices: DeviceInfo[]): DeviceGroup[] {
       platform,
       devices: devices
         .filter((device) => device.platform === platform)
-        .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted') || a.name.localeCompare(b.name)),
+        .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted')
+          // Newest OS first, then by name.
+          || (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })),
     }))
     .filter((group) => group.devices.length > 0)
     .sort((a, b) => {
@@ -274,7 +297,7 @@ function deviceRow(device: DeviceInfo, active: boolean, nameWidth: number, onSel
     },
     t(active ? '▸' : ' ', { fg: active ? C.accent : C.muted, shrink: true }),
     t(cut(device.name, nameWidth), { bold: active }),
-    t(device.platform === 'ios' ? 'iOS' : 'AND', { fg: active ? C.accent : C.muted, shrink: true }),
+    t(device.os ?? (device.platform === 'ios' ? 'iOS' : 'AND'), { fg: active ? C.accent : C.muted, shrink: true }),
     t(booted ? '· running' : '· shutdown', { fg: booted ? C.good : C.muted, shrink: true }),
   );
 }
@@ -297,7 +320,7 @@ function wiredAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onRunBuildIos, onRunBuildAndroid, onColdBoot, onErase, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
+function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onRunBuildIos, onRunBuildAndroid, onColdBoot, onErase, onStopApp, onUninstallApp, onDelete, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
   device: DeviceInfo | undefined;
   width: number;
   compact: boolean;
@@ -312,6 +335,9 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
   onRunBuildAndroid: () => void;
   onColdBoot: () => void;
   onErase: () => void;
+  onStopApp: () => void;
+  onUninstallApp: () => void;
+  onDelete: () => void;
   onReverse: () => void;
   onCreate: () => void;
   onSelectCreatePlatform: (platform: Platform) => void;
@@ -330,7 +356,23 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
   }
   const booted = device?.state === 'booted';
   // No file picker in the TUI: install takes a typed path, run takes a typed bundle/package id.
-  const promptRows: ReactNode[] = prompt === 'deviceErase'
+  const promptRows: ReactNode[] = prompt === 'deviceDelete'
+    ? [
+      t('⚠ DESTRUCTIVE', { fg: C.bad, bold: true }),
+      t('Removes this device', { fg: C.bad, truncate: true }),
+      t('Type delete then ↵:', { fg: C.warn }),
+      t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+      t('esc = cancel', { fg: C.muted, dim: true }),
+    ]
+    : prompt === 'uninstallApp'
+      ? [
+        t('⚠ Uninstall app', { fg: C.bad, bold: true }),
+        t('Its data is lost', { fg: C.bad, truncate: true }),
+        t('Type the app id:', { fg: C.warn }),
+        t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+        t('↵ uninstall · esc', { fg: C.muted, dim: true }),
+      ]
+      : prompt === 'deviceErase'
     ? [
       t('⚠ DESTRUCTIVE', { fg: C.bad, bold: true }),
       t('Erases ALL data', { fg: C.bad, truncate: true }),
@@ -381,6 +423,9 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
     wiredAction('e Erase', 'bad', onErase),
     wiredAction('v Reverse', 'accent', onReverse),
     wiredAction('n Create', 'accent', onCreate),
+    wiredAction('y Stop app', 'warn', onStopApp),
+    wiredAction('u Uninstall app', 'bad', onUninstallApp),
+    wiredAction('z Delete device', 'bad', onDelete),
     ...(compact ? [] : [
       wiredAction('r JS reload', 'accent', onReload),
       wiredAction('d Dev menu', 'warn', onMenu),
@@ -449,7 +494,14 @@ function logTone(level: LogEntry['level']): Tone {
   return level === 'error' ? 'bad' : level === 'warn' ? 'warn' : level === 'debug' ? 'muted' : 'accent';
 }
 
-function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter }: {
+/** Native log lines repeat the date, pid and level that each row already shows. */
+function shortMessage(message: string): string {
+  return message
+    .replace(/^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+/, '')
+    .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(?:Db|Df|I|E|F|A)\s+[^[]*\[\d+:[0-9a-f]+\]\s+/, '');
+}
+
+function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, requestBody, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter, onEditApp, onDefaultApp }: {
   entries: LogEntry[];
   sources: LogSource[];
   sessions: LogSession[];
@@ -457,7 +509,11 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   selectedSourceIndex: number;
   compact: boolean;
   networkEntries: NetworkEntry[];
+  selectedRequestId: string | null;
+  requestBody: { id: string; text: string } | null;
   logFilter?: string;
+  onEditApp: () => void;
+  onDefaultApp: () => void;
   onSelectTab: (sessionId: string | null) => void;
   onCloseTab: (sessionId: string) => void;
   onAttachSource: (source: LogSource) => void;
@@ -468,6 +524,8 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   const logPattern = logFilter ? (() => { try { return new RegExp(logFilter); } catch { return undefined; } })() : undefined;
   const filtered = logPattern ? visible.filter((entry) => logPattern!.test(entry.message)) : visible;
   const networkActive = activeSessionId === NETWORK_SESSION_ID;
+  const appSession = sessions.find((session) => session.sessionId === activeSessionId && (session.source === 'android' || session.source === 'ios'));
+  const request = networkActive ? networkEntries.find((entry) => entry.id === selectedRequestId) : undefined;
   const chip = (key: string, label: string, active: boolean, tone: Tone, onPress: () => void): ReactNode => createElement(
     'box',
     {
@@ -520,6 +578,18 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
           () => { onSelectSource(index); onAttachSource(source); },
         )),
       ),
+      appSession
+        ? createElement(
+          'box',
+          { flexDirection: 'row', gap: 1, flexShrink: 0, height: 1 },
+          t('App filter:', { fg: C.muted, shrink: true }),
+          t(appSession.app === '*' ? 'all apps' : appSession.app ?? 'all apps', { fg: C.accent, bold: true, truncate: true }),
+          chip('app-edit', 'a change', false, 'accent', onEditApp),
+          appSession.defaultApp && appSession.app !== appSession.defaultApp
+            ? chip('app-default', 'u app default', false, 'warn', onDefaultApp)
+            : t(appSession.defaultApp ? '(app default)' : '(app id not detected)', { fg: C.muted, dim: true, shrink: true }),
+        )
+        : null,
       createElement(
         'scrollbox',
         {
@@ -550,6 +620,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
                   flexShrink: 0,
                   onMouseUp: () => onNetworkRow(entry),
                 },
+                t(entry.id === selectedRequestId ? '▸' : ' ', { fg: C.accent, shrink: true }),
                 t(entry.method.slice(0, 4).padEnd(4), { fg: C.accent, shrink: true }),
                 t(entry.errorText ? 'ERR' : String(entry.status ?? '···'), { fg: failed ? C.bad : C.good, shrink: true }),
                 t(cut(target, 36), { fg: C.text, shrink: true }),
@@ -563,12 +634,30 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
               { key: entry.id, flexDirection: 'row', gap: 1, height: 1, flexShrink: 0 },
               t(clock(entry.timestamp), { fg: C.muted, dim: true }),
               t(entry.level.slice(0, 5).toUpperCase(), { fg: C[logTone(entry.level)] }),
-              t(entry.source, { fg: C.muted }),
-              t(cut(entry.message, 120), { grow: true, truncate: true }),
+              t(entry.source.replace(/^(logcat|simlog):(\w+)-\d+$/, '$2'), { fg: C.muted }),
+              t(cut(shortMessage(entry.message), 200), { grow: true, truncate: true }),
             )),
       ),
+      request
+        ? createElement(
+          'box',
+          { flexDirection: 'column', flexShrink: 0, height: 10, overflow: 'hidden', backgroundColor: C.surface, paddingX: 1 },
+          t(`${request.method} ${request.url}`, { bold: true, truncate: true }),
+          t(`${request.errorText ?? request.status ?? 'pending'} ${request.statusText ?? ''} · ${headerLine(request.responseHeaders)}`, { fg: C.muted, truncate: true }),
+          t(`Request: ${headerLine(request.requestHeaders)}`, { fg: C.muted, truncate: true }),
+          ...(requestBody?.id === request.id ? requestBody.text : 'Loading body…').split('\n').slice(0, 7)
+            .map((line, index) => createElement('text', { key: `body-${index}`, fg: C.text, truncate: true }, line || ' ')),
+        )
+        : null,
     ),
   );
+}
+
+/** Header names worth a glance; credentials are never echoed to the terminal. */
+function headerLine(headers: Record<string, string> | undefined): string {
+  return Object.entries(headers ?? {})
+    .map(([key, value]) => `${key}: ${/^(authorization|cookie|set-cookie|x-api-key|x-auth-token)$/i.test(key) ? '[redacted]' : value}`)
+    .join(' · ') || 'no headers';
 }
 
 function metroAction(label: string, tone: Tone, onPress: () => void): ReactNode {
@@ -579,7 +668,7 @@ function metroAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onRestart, onReload, onMenu }: {
+function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows, scrollTop, scrollRef, onSelectScript, onRunScript, onStart, onStop, onRestart, onReload, onMenu, onDevTools }: {
   metro: { status: MetroStatus; pid?: number };
   scripts: ProjectInfo['scripts'];
   selectedScript: string | null;
@@ -594,6 +683,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
   onRestart: () => void;
   onReload: () => void;
   onMenu: () => void;
+  onDevTools: () => void;
 }): ReactNode {
   const tone: Tone = metro.status === 'running' ? 'good' : metro.status === 'stopped' ? 'bad' : 'warn';
   const glyph = metro.status === 'running' ? '●' : metro.status === 'stopped' ? '○' : '◐';
@@ -618,6 +708,7 @@ function MetroScreen({ metro, scripts, selectedScript, commandWidth, visibleRows
         metroAction('Restart', 'warn', onRestart),
         metroAction('Reload', 'accent', onReload),
         metroAction('Dev menu', 'warn', onMenu),
+        metroAction('j DevTools', 'accent', onDevTools),
       ),
       t('Project scripts', { fg: C.muted, bold: true }),
       scripts.length === 0
@@ -754,11 +845,11 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
       : apps.length === 0
         ? [t('No apps found on booted devices.', { fg: C.muted, dim: true })]
         : apps.map((app) => row(
-          `app-${app.id}`,
-          app.id === appId ? '▸' : ' ',
+          `app-${appKey(app)}`,
+          appKey(app) === appId ? '▸' : ' ',
           app.id,
           app.platform === 'ios' ? 'iOS' : 'AND',
-          app.id === appId,
+          appKey(app) === appId,
           'text',
           () => onSelectApp(app),
         ))
@@ -771,7 +862,7 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
             `source-${source.id}`,
             source.available ? (source.id === sourceId ? '▸' : ' ') : '⊘',
             source.kind,
-            source.available ? cut(source.path, 30) : cut(source.reason ?? 'unavailable', 30),
+            source.available ? `…/${source.path.split('/').slice(-2).join('/')}` : cut(source.reason ?? 'unavailable', 30),
             source.id === sourceId,
             source.available ? 'text' : 'muted',
             () => onSelectSource(source),
@@ -847,7 +938,7 @@ function PerfScreen({ crashes, selectedCrashId, symbolicated, fpsApp, fpsStarted
     'box',
     { key: sample.id, flexDirection: 'row', gap: 1, height: 1, flexShrink: 0 },
     t(clock(sample.timestamp), { fg: C.muted, dim: true, shrink: true }),
-    t(`${Math.round(sample.uiFps ?? 0)}fps`, { fg: C.good, shrink: true }),
+    t(`${sample.frames ?? 0} frames`, { fg: C.good, shrink: true }),
     t(`jank ${sample.jankyPct === undefined ? '—' : `${Math.round(sample.jankyPct)}%`}`, { fg: C.warn, shrink: true }),
     t(`p95 ${sample.p95Ms === undefined ? '—' : `${Math.round(sample.p95Ms)}ms`}`, { fg: C.muted, shrink: true }),
   );
@@ -912,7 +1003,7 @@ function TweaksScreen({ devices, selectedId, history, event, listWidth, actionWi
         onMouseUp: () => onSelect(device.id),
       },
       t(active ? '▸' : ' ', { fg: active ? C.accent : C.muted, shrink: true }),
-      t(cut(device.id, Math.max(6, listWidth - 12)), { fg: active ? C.text : C.muted, bold: active, shrink: true, truncate: true }),
+      t(cut(device.name ?? device.id, Math.max(6, listWidth - 12)), { fg: active ? C.text : C.muted, bold: active, shrink: true, truncate: true }),
       t(device.platform === 'ios' ? 'iOS' : 'AND', { fg: active ? C.accent : C.muted, shrink: true }),
       t(device.isEmulator === false ? 'dev' : 'emu', { fg: C.muted, dim: true, shrink: true }),
     );
@@ -969,7 +1060,7 @@ function TweaksScreen({ devices, selectedId, history, event, listWidth, actionWi
           'box',
           { width: actionWidth, flexShrink: 0, flexDirection: 'column', minHeight: 0, overflow: 'hidden' },
           t('Actions', { bold: true }),
-          t(selected ? cut(selected.id, actionWidth - 2) : 'No target selected', { fg: C.muted, dim: true, truncate: true }),
+          t(selected ? cut(selected.name ?? selected.id, actionWidth - 2) : 'No target selected', { fg: C.muted, dim: true, truncate: true }),
           createElement(
             'scrollbox',
             { flexGrow: 1, flexBasis: 0, minHeight: 0, overflow: 'hidden', scrollY: true, scrollbarOptions: { visible: false, showArrows: false } },
@@ -1224,6 +1315,7 @@ function SideMenu({ active, filter, counts, onScreen, onFilter }: {
     entry('perf', 'Perf', '7'),
     entry('tweaks', 'Tweaks', '8'),
     entry('e2e', 'E2E', '9'),
+    entry('plugins', 'Plugins', '0'),
   );
 }
 
@@ -1285,6 +1377,8 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
   const [storageApps, setStorageApps] = useState<StorageApp[] | undefined>(undefined);
   const [storageStep, setStorageStep] = useState(0);
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [requestBody, setRequestBody] = useState<{ id: string; text: string } | null>(null);
   const [storageApp, setStorageApp] = useState<string | null>(null);
   const [storageSources, setStorageSources] = useState<StorageSourceInfo[] | undefined>(undefined);
   const [storageSource, setStorageSource] = useState<string | null>(null);
@@ -1375,7 +1469,12 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 'location': startPrompt('tweakLocation'); return;
       case 'battery': startPrompt('tweakBattery'); return;
       case 'network': startPrompt('tweakNetwork'); return;
-      case 'push': startPrompt('tweakPushBundle'); return;
+      case 'push':
+        startPrompt('tweakPushBundle');
+        void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+          .then((info) => { if (mounted.current) setPromptValue((current) => current || (info.appIds?.ios ?? '')); })
+          .catch(() => { /* type it by hand */ });
+        return;
       case 'airplaneOn': invokeTweak('tweaks.airplane.set', { ...params, enabled: true }, label, target); return;
       case 'airplaneOff': invokeTweak('tweaks.airplane.set', { ...params, enabled: false }, label, target); return;
       case 'dark': invokeTweak('tweaks.appearance.set', { ...params, mode: 'dark' }, label, target); return;
@@ -1526,17 +1625,19 @@ function Dashboard({ client }: { client: RpcClient }) {
     setNotice({ text: `${crash.platform}/${crash.kind} ${crash.app}: ${cut(detail, 90)}`, tone: 'warn' });
   };
 
-  const startFps = (app: string): void => {
-    void client.call<{ started: boolean; id?: string; reason?: string }>('perf.fpsStart', { app })
+  const startFps = (app?: string): void => {
+    void client.call<{ started: boolean; id?: string; reason?: string }>('perf.fpsStart', app ? { app } : {})
       .then((result) => {
         if (!mounted.current) return;
         if (!result.started) {
+          if (!app) startPrompt('perfApp');
           setNotice({ text: result.reason ?? 'FPS sampling could not start', tone: 'bad' });
           return;
         }
-        setFpsApp(app);
+        const sampled = result.id ?? app ?? null;
+        setFpsApp(sampled);
         setFpsStarted(true);
-        setNotice({ text: result.reason ?? `Sampling ${app}`, tone: 'good' });
+        setNotice({ text: result.reason ?? `Sampling ${sampled}`, tone: 'good' });
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `perf.fpsStart: ${reasonText(reason)}`, tone: 'bad' });
@@ -1558,14 +1659,17 @@ function Dashboard({ client }: { client: RpcClient }) {
     }
     const crash = perfCrashes?.find((item) => item.id === selectedCrashId);
     if (crash?.platform === 'ios') { setNotice({ text: 'FPS sampling is Android only', tone: 'warn' }); return; }
-    const app = fpsApp ?? crash?.app ?? project?.name;
-    if (!app) { startPrompt('perfApp'); return; }
-    startFps(app);
+    startFps(fpsApp ?? undefined);
   };
 
   const refreshStorageApps = (): void => {
     void client.call<{ apps: StorageApp[] }>('storage.apps', {})
-      .then((result) => { if (mounted.current) setStorageApps(result.apps); })
+      .then((result) => {
+        if (!mounted.current) return;
+        setStorageApps(result.apps);
+        // Something is always highlighted, so Enter works without an arrow press first.
+        setStorageApp((current) => current ?? (result.apps[0] ? appKey(result.apps[0]) : null));
+      })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.apps: ${reasonText(reason)}`, tone: 'bad' });
       });
@@ -1573,13 +1677,17 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const openStorageApp = (app: StorageApp): void => {
     setStorageStep(1);
-    setStorageApp(app.id);
+    setStorageApp(appKey(app));
     setStorageSources(undefined);
     setStorageSource(null);
     setStorageEntries([]);
     setStorageEntryKey(null);
-    void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform })
-      .then((result) => { if (mounted.current) setStorageSources(result.sources); })
+    void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform, device: app.device })
+      .then((result) => {
+        if (!mounted.current) return;
+        setStorageSources(result.sources);
+        setStorageSource(result.sources[0]?.id ?? null);
+      })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.sources: ${reasonText(reason)}`, tone: 'bad' });
       });
@@ -1590,7 +1698,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       setNotice({ text: source.reason ?? 'Storage source is unavailable', tone: 'warn' });
       return;
     }
-    const app = storageApps?.find((candidate) => candidate.id === storageApp);
+    const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
     if (!app) return;
     setStorageStep(2);
     setStorageSource(source.id);
@@ -1599,6 +1707,7 @@ function Dashboard({ client }: { client: RpcClient }) {
     void client.call<{ available: boolean; reason?: string; entries: StorageEntry[] }>('storage.read', {
       app: app.id,
       platform: app.platform,
+      device: app.device,
       source: source.id,
       kind: source.kind,
       limit: MAX_LOGS,
@@ -1631,13 +1740,14 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const submitStorageWrite = (): void => {
-    const app = storageApps?.find((candidate) => candidate.id === storageApp);
+    const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
     const source = storageSources?.find((candidate) => candidate.id === storageSource);
     const key = storageEntryKey;
     if (!app || !source || !key) { cancelStorageEdit(); return; }
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
       app: app.id,
       platform: app.platform,
+      device: app.device,
       source: source.id,
       kind: source.kind,
       key,
@@ -1656,6 +1766,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
           app: app.id,
           platform: app.platform,
+          device: app.device,
           source: source.id,
           kind: source.kind,
           limit: MAX_LOGS,
@@ -1684,16 +1795,13 @@ function Dashboard({ client }: { client: RpcClient }) {
     void client.call<{ available: boolean; body?: string; base64Encoded?: boolean }>('network.body', { requestId: entry.requestId })
       .then((result) => {
         if (!mounted.current) return;
-        const body = result.body?.replace(/\s+/g, ' ').slice(0, 120) ?? '';
-        setNotice({
-          text: !result.available || !body
-            ? `${entry.method} ${cut(entry.url, 40)}: no body`
-            : `${entry.method} ${cut(entry.url, 30)}: ${body}`,
-          tone: result.available && body ? 'muted' : 'warn',
-        });
+        let text = result.available && result.body ? result.body : 'No body captured';
+        if (result.base64Encoded) text = `Binary body (${result.body?.length ?? 0} base64 characters)`;
+        else { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ } }
+        setRequestBody({ id: entry.id, text: text.slice(0, 2000) });
       })
       .catch((reason: unknown) => {
-        if (mounted.current) setNotice({ text: `network.body: ${reasonText(reason)}`, tone: 'bad' });
+        if (mounted.current) setRequestBody({ id: entry.id, text: `network.body: ${reasonText(reason)}` });
       });
   };
 
@@ -1706,7 +1814,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           setNotice({ text: status.reason ?? 'Network inspector is unavailable', tone: 'warn' });
           return;
         }
-        void client.call<{ attached: boolean; target?: string; message: string }>('network.attach', {})
+        void client.call<{ attached: boolean; target?: string; message: string }>('network.attach', { takeover: true })
           .then((result) => {
             if (!mounted.current) return;
             setNotice({ text: result.message || (result.attached ? 'Network attached' : 'Network attach failed'), tone: result.attached ? 'good' : 'bad' });
@@ -1738,33 +1846,52 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  const attachSource = (source: LogSource): void => {
+  const attachSource = (source: Pick<LogSource, 'id' | 'label' | 'available' | 'reason'>, app?: string, replacing?: string): void => {
     if (source.id === 'network') { attachNetwork(); return; }
     if (!source.available) {
       setNotice({ text: source.reason ?? `${source.label} is unavailable`, tone: 'warn' });
       return;
     }
-    if (source.id === 'android') {
-      startPrompt('logcatPid');
-      return;
-    }
-    void client.call<AttachResult>('logs.attach', { source: source.id, pid: undefined })
+    void client.call<AttachResult>('logs.attach', { source: source.id, ...(app ? { app } : {}) })
       .then((result) => {
         if (!mounted.current) return;
         setNotice({ text: result.message || `${source.label}: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
         if (!result.started || !result.sessionId) return;
-        setSessions((current) => [...current, {
+        const tab: LogSession = {
           sessionId: result.sessionId,
           source: source.id,
           label: source.label,
           entries: [],
-        }]);
+          app: result.app,
+          defaultApp: result.defaultApp,
+        };
+        // A new filter takes over the old tab's place and releases its stream.
+        if (replacing && replacing !== result.sessionId) void client.call('logs.detach', { sessionId: replacing }).catch(() => {});
+        setSessions((current) => {
+          const rest = current.filter((item) => item.sessionId !== replacing || item.sessionId === result.sessionId);
+          if (rest.some((item) => item.sessionId === result.sessionId)) return rest;
+          const at = current.findIndex((item) => item.sessionId === replacing);
+          return at < 0 ? [...rest, tab] : [...rest.slice(0, at), tab, ...rest.slice(at)];
+        });
         setActiveSessionId(result.sessionId);
         loadSession(result.sessionId);
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `logs.attach: ${reasonText(reason)}`, tone: 'bad' });
       });
+  };
+
+  /** Re-attaches the active native tab for another app; no app means the project's own. */
+  const filterByApp = (app?: string): void => {
+    const session = sessions.find((item) => item.sessionId === activeSessionId);
+    if (!session || (session.source !== 'android' && session.source !== 'ios')) return;
+    attachSource({ id: session.source, label: session.label, available: true }, app ?? session.defaultApp, session.sessionId);
+  };
+  const editApp = (): void => {
+    const session = sessions.find((item) => item.sessionId === activeSessionId);
+    if (!session || (session.source !== 'android' && session.source !== 'ios')) return;
+    startPrompt('logApp');
+    setPromptValue(session.app ?? '');
   };
 
   const closeTab = (sessionId: string): void => {
@@ -1869,13 +1996,14 @@ function Dashboard({ client }: { client: RpcClient }) {
       });
   };
 
-  /** Fire an action and surface failures in the footer instead of crashing. */
+  /** Metro RPCs report refusal in the result, so a resolved call is not yet a success. */
   const invoke = (method: string, params: unknown, message: string, onDone?: () => void): void => {
-    void client.call(method, params)
-      .then(() => {
+    void client.call<{ sent?: boolean; started?: boolean; stopped?: boolean; message?: string } | undefined>(method, params)
+      .then((result) => {
         if (!mounted.current) return;
-        setNotice({ text: message, tone: 'good' });
-        onDone?.();
+        const ok = (result?.sent ?? result?.started ?? result?.stopped) !== false;
+        setNotice({ text: result?.message || message, tone: ok ? 'good' : 'bad' });
+        if (ok) onDone?.();
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `${method}: ${reasonText(reason)}`, tone: 'bad' });
@@ -1910,6 +2038,9 @@ function Dashboard({ client }: { client: RpcClient }) {
     };
 
     refreshDevices();
+    void client.call<{ running: boolean }>('metro.status')
+      .then((result) => { if (live) setMetro({ status: result.running ? 'running' : 'stopped' }); })
+      .catch((reason: unknown) => fail('metro.status', reason));
     void client.call<{ entries: LogEntry[] }>('logs.list', { limit: 100 })
       .then((result) => { if (live) setEntries(result.entries); })
       .catch((reason: unknown) => fail('logs.list', reason));
@@ -1923,7 +2054,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         if (!live) return;
         setEntries((current) => [...current.slice(-(MAX_LOGS - 1)), entry]);
         setSessions((current) => current.map((session) => {
-          const matches = (entry.source === 'metro' && (session.source === 'metro' || session.source === 'console'))
+          const matches = ((entry.source === 'metro' || entry.source === 'console') && session.source === entry.source)
             || entry.source === `logcat:${session.sessionId}`
             || entry.source === `simlog:${session.sessionId}`;
           return matches ? { ...session, entries: [...session.entries.slice(-(MAX_LOGS - 1)), entry] } : session;
@@ -1938,6 +2069,9 @@ function Dashboard({ client }: { client: RpcClient }) {
       client.on('device:list-updated', refreshDevices),
       client.on('device:booted', refreshDevices),
       client.on('device:shutdown', refreshDevices),
+      client.on<{ platform: string; ok: boolean }>('metro:build-finished', (event) => {
+        if (live) setNotice({ text: `${event.platform} build ${event.ok ? 'succeeded' : 'failed — see Logs'}`, tone: event.ok ? 'good' : 'bad' });
+      }),
       client.on<ProcessExit>('process:exit', (event) => {
         if (live && event.id === 'metro') setMetro({ status: 'stopped' });
       }),
@@ -1972,12 +2106,17 @@ function Dashboard({ client }: { client: RpcClient }) {
 
   const groups = deviceGroups(devices.filter((device) => filter === 'all' || device.platform === filter));
   const ordered = groups.flatMap((group) => group.devices);
-  const selectedDevice = devices.find((device) => device.id === selectedId) ?? ordered[0];
+  // An emulator is listed by serial while running and by AVD name when off, so follow it by name.
+  const lastSelected = useRef<DeviceInfo | undefined>(undefined);
+  // Only a device that is on screen can be the target of an action.
+  const selectedDevice = ordered.find((device) => device.id === selectedId)
+    ?? ordered.find((device) => device.name === lastSelected.current?.name && device.platform === lastSelected.current?.platform)
+    ?? ordered[0];
+  lastSelected.current = selectedDevice;
 
   useEffect(() => {
-    if (ordered.length === 0) { if (selectedId !== null) setSelectedId(null); return; }
-    if (!ordered.some((device) => device.id === selectedId)) setSelectedId(ordered[0]!.id);
-  }, [ordered, selectedId]);
+    if (selectedDevice?.id !== selectedId) setSelectedId(selectedDevice?.id ?? null);
+  }, [selectedDevice?.id, selectedId]);
 
   useEffect(() => {
     const scripts = project?.scripts ?? [];
@@ -2057,7 +2196,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   const startPrompt = (kind: PromptKind): void => {
-    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate') || kind === 'logFilter';
+    const deviceFree = kind === 'deepLink' || kind === 'e2eConfig' || kind.startsWith('perf') || kind.startsWith('deviceCreate') || kind.startsWith('log');
     const tweakPrompt = kind.startsWith('tweak');
     if (tweakPrompt && !tweakSelected) { setNotice({ text: 'Select a tweak target first', tone: 'warn' }); return; }
     if (!deviceFree && !tweakPrompt && !selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
@@ -2066,12 +2205,40 @@ function Dashboard({ client }: { client: RpcClient }) {
     setPromptValue('');
   };
 
+  /** Run and stop start from the project's own app id; uninstall deliberately does not. */
+  const startAppPrompt = (kind: 'runApp' | 'stopApp'): void => {
+    if (!selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
+    const platform = selectedDevice.platform;
+    startPrompt(kind);
+    void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+      .then((info) => { if (mounted.current) setPromptValue((current) => current || (info.appIds?.[platform] ?? '')); })
+      .catch(() => { /* type it by hand */ });
+  };
+
   const submitPrompt = (): void => {
     const value = promptValue.trim();
-    if (!value) { setNotice({ text: 'Enter a value first', tone: 'warn' }); return; }
+    // An empty log filter clears it; every other prompt needs a value.
+    if (!value && prompt !== 'logFilter') { setNotice({ text: 'Enter a value first', tone: 'warn' }); return; }
     if (!prompt) return;
+    if (prompt === 'logApp') {
+      setPrompt(null);
+      if (!/^(\*|[\w.-]+)$/.test(value)) { setNotice({ text: 'Enter an app id such as com.example.app, or * for all apps', tone: 'warn' }); return; }
+      filterByApp(value);
+      return;
+    }
     // Erase and platform choice submit through their own gated handlers, never this generic path.
     if (prompt === 'deviceErase' || prompt === 'deviceCreatePlatform') return;
+    if (prompt === 'deviceDelete') {
+      setPrompt(null);
+      if (value !== 'delete' || !selectedDevice) { setNotice({ text: 'Delete cancelled', tone: 'muted' }); return; }
+      invokeDevice('devices.delete', { id: selectedDevice.id, platform: selectedDevice.platform });
+      return;
+    }
+    if (prompt === 'stopApp' || prompt === 'uninstallApp') {
+      setPrompt(null);
+      if (selectedDevice) invokeDevice(prompt === 'stopApp' ? 'devices.stopApp' : 'devices.uninstallApp', { id: selectedDevice.id, platform: selectedDevice.platform, app: value });
+      return;
+    }
     if (prompt === 'deviceCreateName') {
       const platform = createPlatform;
       setPrompt(null);
@@ -2130,7 +2297,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           if (!mounted.current) return;
           setNotice({ text: result.message || `Android: ${result.started ? 'attached' : 'failed'}`, tone: result.started ? 'good' : 'bad' });
           if (!result.started || !result.sessionId) return;
-          setSessions((current) => [...current, {
+          setSessions((current) => current.some((item) => item.sessionId === result.sessionId) ? current : [...current, {
             sessionId: result.sessionId,
             source: 'android',
             label: 'Android app',
@@ -2157,7 +2324,15 @@ function Dashboard({ client }: { client: RpcClient }) {
         : prompt === 'tweakNetwork' ? 'network' : 'push';
       const label = TWEAK_ACTIONS.find((item) => item.id === action)?.label ?? action;
       const base = { id: target.id, platform: target.platform };
-      if (prompt === 'tweakLocation') {
+      if (prompt === 'tweakLocation' && value.includes(';')) {
+        // Several `lat,lon` pairs separated by `;` drive a route.
+        const points = value.split(';').map((pair) => pair.split(',').map(Number)).map(([lat, lon]) => ({ lat, lon }));
+        if (points.some(({ lat, lon }) => !Number.isFinite(lat) || !Number.isFinite(lon))) {
+          setNotice({ text: 'Route format: lat,lon; lat,lon', tone: 'warn' });
+          return;
+        }
+        invokeTweak('tweaks.location.route', { ...base, points }, 'Route', target);
+      } else if (prompt === 'tweakLocation') {
         const match = /^(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)$/.exec(value);
         const lat = match ? Number(match[1]) : NaN;
         const lon = match ? Number(match[2]) : NaN;
@@ -2181,6 +2356,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         }
         invokeTweak('tweaks.network.set', { ...base, profile }, label, target);
       } else if (prompt === 'tweakPushBundle') {
+        if (!/^[\w.-]+$/.test(value)) { setNotice({ text: 'Enter a bundle id such as com.example.app', tone: 'warn' }); return; }
         setPushBundleId(value);
         setPrompt('tweakPushPayload');
         setPromptValue('');
@@ -2290,12 +2466,16 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (sources[index]) attachSource(sources[index]!);
       return;
     }
-    if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); return; }
-    if (/^[1-9]$/.test(name)) {
+    if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); setPromptValue(logFilter); return; }
+    if (active === 'logs' && name === 'a') { key.preventDefault(); editApp(); return; }
+    if (active === 'logs' && name === 'u') { key.preventDefault(); filterByApp(); return; }
+    if (/^[0-9]$/.test(name)) {
       key.preventDefault();
-      setActive(SCREENS[Number(name) - 1]!.id);
+      setActive(SCREENS.find((screen) => screen.key === name)!.id);
       return;
     }
+    // Plugin panels own every other key on their screen.
+    if (active === 'plugins') return;
     if (active === 'tweaks') {
       if (name === 'up' || name === 'down') {
         key.preventDefault();
@@ -2387,6 +2567,13 @@ function Dashboard({ client }: { client: RpcClient }) {
         const index = scripts.findIndex((script) => script.name === selectedScript);
         const next = Math.max(0, Math.min(scripts.length - 1, (index < 0 ? 0 : index) + (name === 'up' ? -1 : 1)));
         setSelectedScript(scripts[next]!.name);
+      } else if (active === 'logs' && activeSessionId === NETWORK_SESSION_ID && networkEntries.length > 0) {
+        key.preventDefault();
+        const rows = networkEntries.slice(-MAX_LOGS);
+        const index = rows.findIndex((row) => row.id === selectedRequestId);
+        const next = index < 0 ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, index + (name === 'up' ? -1 : 1)));
+        setSelectedRequestId(rows[next]!.id);
+        showNetworkBody(rows[next]!);
       } else if (active === 'logs' && sources.length > 0) {
         key.preventDefault();
         setSelectedSourceIndex((current) => Math.max(0, Math.min(sources.length - 1, current + (name === 'up' ? -1 : 1))));
@@ -2399,7 +2586,7 @@ function Dashboard({ client }: { client: RpcClient }) {
           const next = Math.max(0, Math.min(items.length - 1, (index < 0 ? 0 : index) + dir));
           select(items[next]!);
         };
-        if (storageStep === 0) move(storageApps ?? [], storageApps?.find((app) => app.id === storageApp) ?? null, (item) => item.id, (item) => setStorageApp(item.id));
+        if (storageStep === 0) move(storageApps ?? [], storageApps?.find((app) => appKey(app) === storageApp) ?? null, appKey, (item) => setStorageApp(appKey(item)));
         else if (storageStep === 1) move(storageSources ?? [], storageSources?.find((source) => source.id === storageSource) ?? null, (item) => item.id, (item) => setStorageSource(item.id));
         else move(storageEntries, storageEntries.find((entry) => entry.key === storageEntryKey) ?? null, (item) => item.key, (item) => setStorageEntryKey(item.key));
       } else if (active === 'perf' && perfCrashes && perfCrashes.length > 0) {
@@ -2416,7 +2603,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       else if (active === 'storage') {
         key.preventDefault();
         if (storageStep === 0) {
-          const app = storageApps?.find((candidate) => candidate.id === storageApp);
+          const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
           if (app) openStorageApp(app);
         } else if (storageStep === 1) {
           const source = storageSources?.find((candidate) => candidate.id === storageSource);
@@ -2444,7 +2631,10 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (name === 'b') { invokeDevice('devices.boot', params); return; }
       if (name === 'p') { invokeDevice('devices.shutdown', params); return; }
       if (name === 'f') { startPrompt('installApp'); return; }
-      if (name === 'a') { startPrompt('runApp'); return; }
+      if (name === 'a') { startAppPrompt('runApp'); return; }
+      if (name === 'y') { startAppPrompt('stopApp'); return; }
+      if (name === 'u') { startPrompt('uninstallApp'); return; }
+      if (name === 'z') { startPrompt('deviceDelete'); return; }
       if (name === 'c') { invokeDevice('devices.coldBoot', params); return; }
       if (name === 'e') { startPrompt('deviceErase'); return; }
       if (name === 'v') { invokeDevice('devices.reverse', params); return; }
@@ -2457,6 +2647,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 's': invoke('metro.start', { resetCache: false }, 'Metro start requested', () => setMetro({ status: 'running' })); break;
       case 't': invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })); break;
       case 'x': invoke('metro.stop', {}, 'Metro stop requested', () => setMetro({ status: 'stopped' })); break;
+      case 'j': invoke('metro.openDevTools', selectedDevice ? { name: selectedDevice.name } : {}, 'Opening DevTools'); break;
       case 'c': clearLogs(); break;
       default: break;
     }
@@ -2483,8 +2674,12 @@ function Dashboard({ client }: { client: RpcClient }) {
         onCloseTab: closeTab,
         onAttachSource: attachSource,
         onSelectSource: setSelectedSourceIndex,
-        onNetworkRow: showNetworkBody,
+        onNetworkRow: (entry: NetworkEntry) => { setSelectedRequestId(entry.id); showNetworkBody(entry); },
+        selectedRequestId,
+        requestBody,
         logFilter,
+        onEditApp: editApp,
+        onDefaultApp: () => filterByApp(),
       });
       break;
     case 'metro':
@@ -2503,6 +2698,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onRestart: () => invokeBuild('metro.restart', { resetCache: true, cwd: process.cwd() }, 'Metro restarted (cache reset)', () => setMetro({ status: 'running' })),
         onReload: () => invoke('metro.reload', {}, `JS reload → ${target}`),
         onMenu: () => invoke('metro.devMenu', selectedDevice ? { device: selectedDevice.id, platform: selectedDevice.platform } : {}, `Dev menu → ${target}`),
+        onDevTools: () => invoke('metro.openDevTools', selectedDevice ? { name: selectedDevice.name } : {}, 'Opening DevTools'),
       });
       break;
     case 'environment':
@@ -2535,7 +2731,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         prompt,
         promptValue,
         confirmWrite,
-        onSelectApp: (app) => { setStorageApp(app.id); openStorageApp(app); },
+        onSelectApp: (app) => { setStorageApp(appKey(app)); openStorageApp(app); },
         onSelectSource: (source) => { setStorageSource(source.id); openStorageSource(source); },
         onSelectEntry: startStorageEdit,
       });
@@ -2570,6 +2766,9 @@ function Dashboard({ client }: { client: RpcClient }) {
         },
         onAction: runTweakAction,
       });
+      break;
+    case 'plugins':
+      screen = createElement(PluginsScreen, { client, colors: C, frame: panel });
       break;
     case 'e2e':
       screen = createElement(E2eScreen, {
@@ -2622,11 +2821,14 @@ function Dashboard({ client }: { client: RpcClient }) {
           onBoot: () => { if (selectedDevice) invokeDevice('devices.boot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onShutdown: () => { if (selectedDevice) invokeDevice('devices.shutdown', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onInstall: () => startPrompt('installApp'),
-          onRunApp: () => startPrompt('runApp'),
+          onRunApp: () => startAppPrompt('runApp'),
           onRunBuildIos: () => runBuild('ios'),
           onRunBuildAndroid: () => runBuild('android'),
           onColdBoot: () => { if (selectedDevice) invokeDevice('devices.coldBoot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onErase: () => startPrompt('deviceErase'),
+          onStopApp: () => startAppPrompt('stopApp'),
+          onUninstallApp: () => startPrompt('uninstallApp'),
+          onDelete: () => startPrompt('deviceDelete'),
           onReverse: () => { if (selectedDevice) invokeDevice('devices.reverse', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onCreate: () => startPrompt('deviceCreatePlatform'),
           onSelectCreatePlatform: (platform: Platform) => { setCreatePlatform(platform); setPromptValue(platform === 'ios' ? 'iOS' : 'Android'); },
@@ -2647,7 +2849,9 @@ function Dashboard({ client }: { client: RpcClient }) {
       : prompt === 'tweakNetwork' ? `Profile (${NETWORK_PROFILES.join('/')})`
         : prompt === 'tweakPushBundle' ? 'Push bundle id'
           : prompt === 'tweakPushPayload' ? `Push JSON for ${cut(pushBundleId, 20)}`
-            : 'Detox configuration';
+            : prompt === 'logFilter' ? 'Log regex filter'
+              : prompt === 'logApp' ? 'App id (* = all apps)'
+                : 'Detox configuration';
 
   return createElement(
     'box',
@@ -2683,7 +2887,7 @@ function Dashboard({ client }: { client: RpcClient }) {
       createElement('box', { width: 1, flexShrink: 0, backgroundColor: C.separator }),
       createElement('box', { flexGrow: 1, flexBasis: 0, minHeight: 0, backgroundColor: C.content, paddingLeft: 1, overflow: 'hidden' }, screen),
     ),
-    prompt && (prompt.startsWith('tweak') || prompt === 'e2eConfig')
+    prompt && (prompt.startsWith('tweak') || prompt === 'e2eConfig' || prompt === 'logFilter' || prompt === 'logApp')
       ? createElement(
         'box',
         { flexShrink: 0, height: 1, backgroundColor: C.selected, paddingX: 2, flexDirection: 'row', gap: 1, overflow: 'hidden' },
@@ -2703,20 +2907,12 @@ function Dashboard({ client }: { client: RpcClient }) {
         justifyContent: 'center',
       },
       t(`${notice.tone === 'bad' ? '✗' : '›'} ${notice.text}`, { fg: C[notice.tone], truncate: true }),
-      t('1-9/←→ screens · ↑↓ · b/p/f/a/c/e/v/n device · r/k/d/t cast · s/x metro · q quit', {
+      t(`${active === 'logs' ? '←→/6-0' : '1-9/0/←→'} screens · ↑↓ · q quit`, {
         fg: C.muted,
         dim: true,
         truncate: true,
       }),
-      t(active === 'devices'
-        ? 'Devices: c cold · e erase · v reverse · n create · b/p boot · f/a app · I/A build'
-        : active === 'tweaks'
-          ? 'Tweaks: g loc · d/l look · s bar · n net · b batt · p push · a/o air · z reset'
-          : active === 'broadcast'
-            ? 'Broadcast: r reload · k shake · d link · t dark'
-            : active === 'e2e'
-            ? 'E2E: m/r/t fw · ↑↓ flow · d device · o OS · c cfg · ↵ run · x cancel'
-            : 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · w close · c clear', {
+      t(SCREEN_HINTS[active], {
         fg: C.muted,
         dim: true,
         truncate: true,
@@ -2743,6 +2939,8 @@ export async function renderDashboard(client?: RpcClient): Promise<void> {
     // Paint the whole canvas near-black; the root box alone can leave gaps in its layout area.
     renderer = await createCliRenderer({ exitOnCtrlC: true, backgroundColor: C.root, onDestroy: () => done() });
     root = createRoot(renderer);
+    // If the daemon stops there is nothing left to control; leave the terminal cleanly.
+    rpc.onClose(() => renderer?.destroy());
     root.render(createElement(Dashboard, { client: rpc }));
     await closed;
   } catch (error) {

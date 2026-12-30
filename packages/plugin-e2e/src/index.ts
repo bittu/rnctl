@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { definePlugin, z, type PluginContext, type ProcessExit, type ProcessOutput } from '@rnctl/sdk';
 
@@ -71,8 +71,8 @@ export function maestroArgs(flow: string, device: string, artifactsDir: string):
   ];
 }
 
-export function maestroRunnerArgs(flow: string, platform: 'ios' | 'android'): string[] {
-  return ['--platform', platform, 'test', flow];
+export function maestroRunnerArgs(flow: string, platform: 'ios' | 'android', device: string, artifactsDir: string): string[] {
+  return ['--platform', platform, '--device', device, '--no-ansi', 'test', '--output', artifactsDir, '--flatten', flow];
 }
 
 export function detoxArgs(flow: string, configuration: string, artifactsDir: string): string[] {
@@ -97,9 +97,17 @@ function findScreenshots(dir: string): string[] {
 
 let cleanup: (() => void) | undefined;
 
+/** Runner output ends in tables and report paths; keep the lines that say what happened. */
+export function headline(output: string): string {
+  const lines = output.replace(/\u001b\[[0-9;]*m/g, '').split('\n').map((line) => line.trim().replace(/\s{2,}/g, ' '))
+    .filter((line) => /[A-Za-z]/.test(line) && !/^(Flow Status|TOTAL|[├└│])/.test(line));
+  const telling = lines.filter((line) => /✗|✘|❌|\b(error|failed|failure|not found|timeout|unable|could not)\b/i.test(line));
+  return (telling.length ? telling : lines).slice(0, 6).join('\n');
+}
+
 export default definePlugin({
   name: '@rnctl/plugin-e2e',
-  version: '0.3.2',
+  version: '0.4.0',
   description: 'Maestro and Detox flow discovery and execution',
   async setup(ctx: PluginContext) {
     // shortcut: Detox uses a fixed e2e/config.json path; generated configs and app builds are not wired.
@@ -116,6 +124,7 @@ export default definePlugin({
         run.state = event.code === 0 ? 'passed' : 'failed';
         run.finishedAt = Date.now();
         run.screenshots = findScreenshots(run.artifactsDir);
+        run.summary = run.summary && headline(run.summary);
         void ctx.bus.emit('e2e:run-finished', run);
       }),
       ctx.bus.on<ProcessOutput>('process:stdout', (event) => {
@@ -193,18 +202,21 @@ export default definePlugin({
         }
         const runId = String(++runCounter);
         const processId = `e2e:${runId}`;
-        const artifactsDir = mkdtempSync(join(process.cwd(), '.rnctl-e2e-'));
+        const artifactsRoot = join(cwd ?? process.cwd(), '.rnctl', 'e2e');
+        mkdirSync(artifactsRoot, { recursive: true });
+        writeFileSync(join(artifactsRoot, '.gitignore'), '*\n');
+        const artifactsDir = mkdtempSync(join(artifactsRoot, 'run-'));
         const run: E2eRun = {
           runId, framework, flow, device, platform, configuration,
           state: 'running', startedAt: Date.now(), artifactsDir, screenshots: [],
         };
         runs.set(runId, run);
 
-        const runnerBin = join(process.cwd(), 'node_modules', '.bin', 'maestro-runner');
+        const runnerBin = join(cwd ?? process.cwd(), 'node_modules', '.bin', 'maestro-runner');
         const spawned = framework === 'maestro'
           ? { executable: 'maestro', args: maestroArgs(flow, device, artifactsDir) }
           : framework === 'maestro-runner'
-            ? { executable: existsSync(runnerBin) ? runnerBin : 'maestro-runner', args: maestroRunnerArgs(flow, platform) }
+            ? { executable: existsSync(runnerBin) ? runnerBin : 'maestro-runner', args: maestroRunnerArgs(flow, platform, device, artifactsDir) }
             : { executable: 'npx', args: detoxArgs(flow, configuration, artifactsDir) };
 
         try {

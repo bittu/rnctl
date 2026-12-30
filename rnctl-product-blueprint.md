@@ -147,57 +147,36 @@ Every feature in `rnctl` adheres to the exact same `RnctlPlugin` contract. Third
 3. **Registration:** Plugins register CLI commands, background workers, event listeners, TUI panels, Web UI tabs, and MCP tools.
 
 ### Example Plugin Implementation (`@rnctl/sdk`)
-```typescript
-import { definePlugin } from '@rnctl/sdk';
-import { z } from 'zod';
+```ts
+import { definePlugin, z } from '@rnctl/sdk';
+
+let count = 0;
 
 export default definePlugin({
-  id: 'rnctl-plugin-deeplinks',
-  name: 'Deep Link Launcher',
-  version: '1.0.0',
-  configSchema: z.object({
-    scheme: z.string().default('myapp'),
-    presets: z.array(z.string()).default(['home', 'profile/settings']),
-  }),
-
+  name: 'rnctl-plugin-counter',
+  version: '0.1.0',
+  description: 'Counts button presses',
   async setup(ctx) {
-    // 1. Register a CLI subcommand (`rnctl deeplink open profile/settings`)
-    ctx.cli.command('deeplink open <path>', async ({ path }) => {
-      const url = `${ctx.config.scheme}://${path}`;
-      await ctx.bus.emit('broadcast:deeplink', { url });
-      ctx.logger.info(`Dispatched deep link: ${url}`);
+    ctx.registerRpc('counter.read', {
+      inputSchema: z.object({}),
+      handler: async () => ({ rows: [{ label: 'count', value: String(count) }] }),
     });
-
-    // 2. Listen to core events
-    ctx.bus.on('device:booted', ({ deviceId }) => {
-      ctx.logger.debug(`Ready to send deep links to ${deviceId}`);
+    ctx.registerRpc('counter.add', {
+      inputSchema: z.object({}),
+      tool: { description: 'Add one to the counter' }, // MCP tool rnctl_counter_add
+      handler: async () => ({ message: `count ${++count}` }),
     });
-
-    // 3. Contribute a panel to TUI and Web Dashboard
-    ctx.ui.registerPanel({
-      id: 'deeplinks-panel',
-      title: 'Deep Links',
-      shortcut: 'd',
-      renderWeb: () => '/plugins/deeplinks/index.js',
+    ctx.registerPanel({
+      id: 'counter',
+      title: 'Counter',
+      method: 'counter.read',
+      actions: [{ label: 'Add', method: 'counter.add' }],
     });
-
-    // 4. Expose capability to AI Agents via MCP
-    ctx.mcp.registerTool({
-      name: 'open_deeplink',
-      description: 'Opens a deep link URL on all active simulators/emulators',
-      inputSchema: z.object({ url: z.string() }),
-      execute: async ({ url }) => {
-        await ctx.bus.emit('broadcast:deeplink', { url });
-        return { success: true, url };
-      },
-    });
-  },
-
-  async teardown(ctx) {
-    ctx.logger.info('Deep Link Launcher stopped');
   },
 });
 ```
+
+See [docs/plugins.md](./docs/plugins.md) for the contract.
 
 ---
 
@@ -273,33 +252,32 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 
 ### 7.1 Documentation & onboarding
 - [x] End-user README with prerequisites, capability matrix and troubleshooting (this release).
-- [ ] Keep README in sync as capabilities change (platform matrix, RN version floor).
-- [ ] Add a `docs/` troubleshooting page (adb/simctl permission errors, emulator flakiness, Metro port conflicts).
+- [x] Keep README in sync as capabilities change (platform matrix, RN version floor).
+- [x] Add a `docs/` troubleshooting page (adb/simctl permission errors, emulator flakiness, Metro port conflicts).
 
 ### 7.2 Runtime & platform
-- [x] Node engine floor lowered to `>=24.0.0` (verified on 24.24.0; `node:sqlite` unflagged since 23.4.0). CI and `.nvmrc` pin 24.24.0.
-- [ ] Decide and document the supported Node line (24 LTS tested; 22 untested).
+- [x] Node floor is `>=26.4.0` in every package (OpenTUI needs it). CI and `.nvmrc` pin 26.13.1.
 - [x] Expo project detection (Metro start uses `expo start` when an `expo` dependency is present).
 
 ### 7.3 Feature gaps (implement or document as unsupported)
-- [ ] MMKV read/write (needs a binary parser + app-provided encryption key).
+- [x] MMKV read/write through the Tencent core; encrypted stores need the app's key.
 - [ ] SecureStore / Keychain access.
 - [ ] iOS FPS sampling (Android `gfxinfo` only today).
 - [ ] Native crash symbolication for real `.ips`/tombstone artifacts (needs `adb root` / `ndk-stack`).
-- [ ] GPS routes (fixed coordinates only; needs newer `simctl` flags).
+- [x] GPS routes on iOS and Android (Android playback covered by tests only).
 - [ ] Android mock push (needs root / FCM credentials).
-- [ ] Android factory wipe (no safe adb-only reset exists; users recreate the AVD instead).
+- [x] Android emulator erase (restart with `-wipe-data`).
 - [ ] `metro.devMenu` on iOS (no CLI trigger exists; reported honestly as unsupported).
 - [x] `rnctl up` / `metro.start` port-conflict handling (refuses to spawn a duplicate Metro and reports the existing one).
 - [ ] WebSocket frame inspection (blocked by RN 0.83's CDP Network domain).
 
 ### 7.4 E2E
-- [x] RN-node selector interop: documented as an upstream limitation in the README (maestro-runner's DeviceLab and uiautomator2 drivers cannot match RN text/testID nodes on RN 0.89 bridgeless; flows run and report correctly; launch/screenshot/tap-by-coordinate work). Awaits an upstream runner fix.
+- [ ] maestro-runner element matching on Android: 1.1.31 failed to find a node `uiautomator` sees. Official Maestro passes text assertions.
 - [ ] Detox generated-config wiring (fixed `e2e/config.json` path only).
 
 ### 7.5 Release engineering
-- [ ] Automated publish/release workflow (today: manual `npm publish` with 2FA).
-- [ ] npm trusted publishing to remove manual OTP steps.
+- [x] Automated publish/release workflow (`.github/workflows/release.yml`; not yet run).
+- [ ] npm trusted publishing: configure each package on npmjs.com (see docs/releasing.md).
 - [ ] Real-device CI job (codify the manual iOS+Android validation matrix; today validation is manual on one Mac).
 
 ### 7.6 Testing
@@ -316,6 +294,6 @@ Guiding principle: **every rnctl capability should work on both iOS and Android 
 - [ ] **Multi-pane side-by-side logs** with per-level colouring (currently per-source tabs; levels already coloured).
 - [x] **Storage full CRUD**: auto-detect and list/add/update/delete for AsyncStorage and SQLite; MMKV CRUD via the real Tencent core (`@huxinhai/mmkv`), encrypted stores accept an app-provided key. SecureStore/Keychain remains unsupported.
 - [ ] **iOS frame-rate sampling** (parity with Android `gfxinfo`).
-- [ ] **CPU and memory usage** for both platforms (currently absent).
+- [x] **CPU and memory usage** for both platforms.
 - [ ] **Windows support**: Android-only on Windows (adb path); make code paths Windows-safe; iOS remains macOS-only.
 - [ ] Keep the capability matrix in the README truthful as parity lands.

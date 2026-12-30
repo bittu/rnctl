@@ -10,6 +10,10 @@ export interface DeviceInfo {
   name: string;
   platform: Platform;
   state: DeviceState;
+  /** OS version such as `iOS 27.0`; iOS simulators only, to tell same-named devices apart. */
+  os?: string;
+  /** Android emulators only: the AVD name, stable across boots (the adb serial is not). */
+  avd?: string;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -45,6 +49,13 @@ export interface SpawnOptions {
   env?: Record<string, string>;
 }
 
+export interface ExecOptions extends SpawnOptions {
+  /** Written to the command's stdin, which is then closed. */
+  input?: string;
+  /** Defaults to five minutes. */
+  timeoutMs?: number;
+}
+
 export interface ProcessHandle {
   id: string;
   pid?: number;
@@ -72,7 +83,7 @@ export interface ProcessExit {
 /** Process gateway for plugins; plugins must never import node:child_process. */
 export interface Processes {
   spawn(id: string, command: string, args?: string[], options?: SpawnOptions): Promise<ProcessHandle>;
-  exec(command: string, args?: string[], options?: SpawnOptions): Promise<ExecResult>;
+  exec(command: string, args?: string[], options?: ExecOptions): Promise<ExecResult>;
   stop(id: string, signal?: string): Promise<void>;
   write(id: string, input: string): Promise<void>;
   isRunning(id: string): Promise<boolean>;
@@ -80,13 +91,32 @@ export interface Processes {
 
 export interface RpcMethod<TInput = unknown, TOutput = unknown> {
   inputSchema: z.ZodType<TInput>;
+  /** Also offer this method to AI agents as an MCP tool, with this description. */
+  tool?: { description: string };
   handler: (input: TInput) => Promise<TOutput>;
+}
+
+/** A screen section a plugin adds to both dashboards without shipping UI code. */
+export interface PanelDefinition {
+  id: string;
+  title: string;
+  /** RPC called with `{}` to get the panel's `PanelData`. */
+  method: string;
+  /** Buttons; each calls an RPC with fixed parameters. */
+  actions?: Array<{ label: string; method: string; params?: Record<string, unknown> }>;
+}
+
+export interface PanelData {
+  rows?: Array<{ label: string; value: string }>;
+  text?: string;
 }
 
 export interface CommandDefinition {
   name: string;
   description: string;
   action: (args: string[], ctx: PluginContext) => Promise<void>;
+  /** When true the CLI starts the background daemon first and `ctx.getRpc` calls run inside it. */
+  requiresDaemon?: boolean;
 }
 
 export interface PluginContext {
@@ -96,6 +126,9 @@ export interface PluginContext {
   registerRpc<TInput, TOutput>(method: string, definition: RpcMethod<TInput, TOutput>): void;
   getRpc(method: string): RpcMethod | undefined;
   registerCommand(command: CommandDefinition): void;
+  registerPanel(panel: PanelDefinition): void;
+  /** RPC methods that declared `tool`. */
+  tools(): Array<[method: string, definition: RpcMethod]>;
 }
 
 export interface RnctlPlugin {
@@ -104,6 +137,11 @@ export interface RnctlPlugin {
   description: string;
   setup(ctx: PluginContext): Promise<void>;
   teardown?(ctx: PluginContext): Promise<void>;
+}
+
+/** Quotes one argument for `adb shell`, which re-parses its arguments with the device's shell. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
 export function definePlugin(plugin: RnctlPlugin): RnctlPlugin {

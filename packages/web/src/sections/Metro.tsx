@@ -16,7 +16,7 @@ export default function MetroSection(): ReactNode {
     setBusy(true);
     try {
       const outcome = await client.call<Record<string, unknown>>(method, params);
-      const flag = outcome.started ?? outcome.sent ?? outcome.stopped;
+      const flag = outcome.started ?? outcome.sent ?? outcome.stopped ?? outcome.opened;
       const ok = flag === undefined ? true : Boolean(flag);
       const message = typeof outcome.message === 'string' && outcome.message
         ? outcome.message
@@ -60,6 +60,8 @@ export default function MetroSection(): ReactNode {
                 const target = devices[0]!;
                 void invoke('metro.devMenu', { device: target.id, platform: target.platform }, 'Dev menu');
               }}>Dev menu</Btn>
+            <Btn disabled={busy} title="Debugger, breakpoints, element inspector and profiler"
+              onClick={() => void invoke('metro.openDevTools', {}, 'DevTools')}>Open DevTools</Btn>
           </div>
           <label className="mt-4 flex items-center gap-2 text-xs text-muted">
             <input type="checkbox" checked={resetCache} onChange={(event) => setResetCache(event.target.checked)}

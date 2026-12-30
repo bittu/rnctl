@@ -2,7 +2,7 @@
   "name": "rnctl-monorepo",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@11.20.0",
+  "packageManager": "pnpm@12.31.0",
   "engines": {
     "node": ">=26.4.0"
   },
@@ -21,5 +21,5 @@
     "typescript": "^7.0.2",
     "vitest": "^5.1.1"
   },
-  "version": "0.2.0"
+  "version": "0.4.0"
 }

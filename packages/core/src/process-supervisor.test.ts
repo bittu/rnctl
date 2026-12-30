@@ -90,4 +90,17 @@ describe('ProcessSupervisor', () => {
     await supervisor.shutdown(100);
     expect(supervisor.list()).toEqual([]);
   });
+
+  it('rejects when the binary does not exist instead of reporting success', async () => {
+    const supervisor = new ProcessSupervisor();
+    await expect(supervisor.spawn('ghost', 'rnctl-no-such-binary')).rejects.toThrow(/ENOENT/);
+    expect(supervisor.list()).toEqual([]);
+  });
+
+  it('passes input to exec and enforces a timeout', async () => {
+    const supervisor = new ProcessSupervisor();
+    const echoed = await supervisor.exec(node, ['-e', 'process.stdin.pipe(process.stdout)'], { input: 'ping' });
+    expect(echoed.stdout).toBe('ping');
+    await expect(supervisor.exec(node, ['-e', forever], { timeoutMs: 100 })).rejects.toThrow(/timed out/);
+  });
 });
