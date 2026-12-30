@@ -41,3 +41,12 @@ main {
 ::-webkit-scrollbar-thumb { background: #2a2a30; border-radius: 999px; }
 ::-webkit-scrollbar-thumb:hover { background: #3a3a42; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* Splash: letters drop in one by one in their own colour, then settle to the text colour. */
+.logo-letter { animation: logo-drop .5s cubic-bezier(.3, 1.6, .5, 1) both, logo-settle .4s 1.3s forwards; stroke: var(--splash); }
+/* The phone starts white and takes on the colours as the letters give theirs up. */
+.logo-mark-plain { animation: logo-fade .4s 1.3s reverse both; }
+.logo-mark-colour { animation: logo-fade .4s 1.3s both; }
+@keyframes logo-drop { from { opacity: 0; transform: translateY(-30px); } to { opacity: 1; transform: none; } }
+@keyframes logo-settle { to { stroke: #f1f5f9; } }
+@keyframes logo-fade { from { opacity: 0; } }

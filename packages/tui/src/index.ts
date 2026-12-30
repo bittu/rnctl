@@ -21,6 +21,7 @@ import { createElement, createRoot, useKeyboard, useRenderer, type Root } from '
 import { RpcClient } from '@rnctl/core';
 import type { DeviceInfo, LogEntry, ProcessExit } from '@rnctl/sdk';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Splash, splashEnabled } from './splash.js';
 
 type Tone = 'accent' | 'good' | 'warn' | 'bad' | 'muted' | 'text';
 type ScreenId = 'devices' | 'logs' | 'metro' | 'environment' | 'broadcast' | 'storage' | 'perf' | 'tweaks' | 'e2e' | 'plugins';
@@ -1346,7 +1347,19 @@ function Header({ project }: { project: ProjectInfo | undefined }): ReactNode {
   );
 }
 
-function Dashboard({ client }: { client: RpcClient }) {
+/** The dashboard loads underneath the splash, and ignores keys until it is gone. */
+function Shell({ client }: { client: RpcClient }) {
+  const [splash, setSplash] = useState(() => splashEnabled(process.env, process.stdout.columns, process.stdout.rows));
+  const [done] = useState(() => () => setSplash(false));
+  return createElement(
+    'box',
+    { width: '100%', height: '100%' },
+    createElement(Dashboard, { client, inputBlocked: splash }),
+    splash ? createElement(Splash, { background: C.root, onDone: done }) : null,
+  );
+}
+
+function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: boolean }) {
   const renderer = useRenderer();
   const mounted = useRef(true);
   const devicesScroll = useRef<ScrollBoxRenderable | null>(null);
@@ -2382,7 +2395,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   };
 
   useKeyboard((key: KeyEvent) => {
-    if (key.ctrl || key.meta || key.eventType === 'release') return;
+    if (inputBlocked || key.ctrl || key.meta || key.eventType === 'release') return;
     const name = key.name;
     if (prompt) {
       key.preventDefault();
@@ -2941,7 +2954,7 @@ export async function renderDashboard(client?: RpcClient): Promise<void> {
     root = createRoot(renderer);
     // If the daemon stops there is nothing left to control; leave the terminal cleanly.
     rpc.onClose(() => renderer?.destroy());
-    root.render(createElement(Dashboard, { client: rpc }));
+    root.render(createElement(Shell, { client: rpc }));
     await closed;
   } catch (error) {
     process.stderr.write(`rnctl dashboard could not start: ${reasonText(error)}\n`);
