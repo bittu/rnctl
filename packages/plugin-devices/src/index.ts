@@ -108,7 +108,10 @@ export default definePlugin({
       if (process.platform === 'darwin') {
         try {
           const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'list', 'devices', '-j']);
-          devices.push(...parseSimctl(stdout));
+          // Running first, then newest OS: a long simulator list stays usable.
+          devices.push(...parseSimctl(stdout).sort((x, y) => Number(y.state === 'booted') - Number(x.state === 'booted')
+            || (y.os ?? '').localeCompare(x.os ?? '', undefined, { numeric: true })
+            || x.name.localeCompare(y.name, undefined, { numeric: true })));
         } catch (error) {
           ctx.logger.debug(`iOS device discovery failed: ${String(error)}`);
         }

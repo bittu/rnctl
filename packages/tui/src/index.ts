@@ -265,7 +265,9 @@ function deviceGroups(devices: DeviceInfo[]): DeviceGroup[] {
       platform,
       devices: devices
         .filter((device) => device.platform === platform)
-        .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted') || a.name.localeCompare(b.name)),
+        .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted')
+          // Newest OS first, then by name.
+          || (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })),
     }))
     .filter((group) => group.devices.length > 0)
     .sort((a, b) => {

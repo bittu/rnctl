@@ -26,7 +26,9 @@ export default function DevicesSection(): ReactNode {
   const groups: Array<{ platform: Platform; devices: Device[] }> = (['ios', 'android'] as const).map((platform) => ({
     platform,
     devices: visible.filter((device) => device.platform === platform)
-      .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted') || a.name.localeCompare(b.name)),
+      .sort((a, b) => Number(b.state === 'booted') - Number(a.state === 'booted')
+          // Newest OS first, then by name.
+          || (b.os ?? '').localeCompare(a.os ?? '', undefined, { numeric: true }) || a.name.localeCompare(b.name, undefined, { numeric: true })),
   }));
   const ordered = groups.flatMap((group) => group.devices);
   const selected = ordered.find((device) => device.id === selectedId) ?? ordered[0];
