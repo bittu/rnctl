@@ -29,6 +29,13 @@ function mergeById(...groups: LogEntry[][]): LogEntry[] {
   return groups.flat().filter((entry) => !seen.has(entry.id) && Boolean(seen.add(entry.id)));
 }
 
+/** Native log lines repeat the date, pid and level that each row already shows. */
+function shortMessage(message: string): string {
+  return message
+    .replace(/^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+/, '')
+    .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(?:Db|Df|I|E|F|A)\s+[^[]*\[\d+:[0-9a-f]+\]\s+/, '');
+}
+
 export default function LogsSection(): ReactNode {
   const { client, notify, entries, clearEntries, networkEntries } = useDashboard();
   const [sources, setSources] = useState<LogSource[]>([]);
@@ -162,7 +169,7 @@ export default function LogsSection(): ReactNode {
               <span className="shrink-0 text-muted">{clock(entry.timestamp)}</span>
               <span className={`w-11 shrink-0 uppercase ${LEVEL_CLASS[entry.level]}`}>{cut(entry.level, 5)}</span>
               <span className="w-24 shrink-0 truncate text-muted">{cut(entry.source, 16)}</span>
-              <span className="min-w-0 break-all text-inktext">{entry.message}</span>
+              <span className="min-w-0 break-all text-inktext" title={entry.message}>{shortMessage(entry.message)}</span>
             </div>
           ))}
         </div>

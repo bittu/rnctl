@@ -174,7 +174,9 @@ export default definePlugin({
         const expanded = Promise.all(((params.args ?? []) as RemoteObject[]).map((argument) => expand(socket, argument)));
         // Chained so that a slow object lookup never reorders messages.
         printing = printing.then(async () => {
-          const text = (await expanded).map(describeArgument).join(' ');
+          const text = (await expanded).map(describeArgument).join(' ').replace(/\u001b\[[0-9;]*m/g, '');
+          // React Native greets every inspector client with this; it is not the app's output.
+          if (text.includes('You are using an unsupported debugging client')) return;
           void ctx.bus.emit('console:message', { level, text, device } satisfies ConsoleMessage);
         }).catch((error: unknown) => ctx.logger.debug(`console message dropped: ${String(error)}`));
         return;
@@ -185,6 +187,8 @@ export default definePlugin({
       if (message.method === 'Network.requestWillBeSent') {
         const request = params.request as RequestPayload | undefined;
         if (!request) return;
+        // React Native's own stack symbolication calls to Metro are not app traffic.
+        if (/^https?:\/\/(localhost|127\.0\.0\.1|10\.0\.2\.2):\d+\/symbolicate$/.test(request.url)) return;
         owners.set(requestId, connection);
         const entry: NetworkEntry = {
           id: String(++entryId),

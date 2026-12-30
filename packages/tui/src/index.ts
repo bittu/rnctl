@@ -170,7 +170,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
 /** Second footer line: the keys that do something on the current screen. */
 const SCREEN_HINTS: Record<ScreenId, string> = {
   devices: 'Devices: b/p boot · c cold · e erase · n create · v reverse · f install · a run · I/A build',
-  logs: 'Logs: 1-5 source · ↑↓ pick · Enter attach · Tab/[ ] tabs · f filter · w close · c clear',
+  logs: 'Logs: 1-5 source · ↑↓ pick (requests on Network) · Enter attach · Tab/[ ] tabs · f filter · w close · c clear',
   metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
   environment: 'Environment: checks refresh when you open this screen',
   broadcast: 'Broadcast: r reload · k shake · d link · t dark',
@@ -467,7 +467,14 @@ function logTone(level: LogEntry['level']): Tone {
   return level === 'error' ? 'bad' : level === 'warn' ? 'warn' : level === 'debug' ? 'muted' : 'accent';
 }
 
-function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter }: {
+/** Native log lines repeat the date, pid and level that each row already shows. */
+function shortMessage(message: string): string {
+  return message
+    .replace(/^\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+\d+\s+\d+\s+[VDIWEF]\s+/, '')
+    .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(?:Db|Df|I|E|F|A)\s+[^[]*\[\d+:[0-9a-f]+\]\s+/, '');
+}
+
+function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter }: {
   entries: LogEntry[];
   sources: LogSource[];
   sessions: LogSession[];
@@ -475,6 +482,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   selectedSourceIndex: number;
   compact: boolean;
   networkEntries: NetworkEntry[];
+  selectedRequestId: string | null;
   logFilter?: string;
   onSelectTab: (sessionId: string | null) => void;
   onCloseTab: (sessionId: string) => void;
@@ -568,6 +576,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
                   flexShrink: 0,
                   onMouseUp: () => onNetworkRow(entry),
                 },
+                t(entry.id === selectedRequestId ? '▸' : ' ', { fg: C.accent, shrink: true }),
                 t(entry.method.slice(0, 4).padEnd(4), { fg: C.accent, shrink: true }),
                 t(entry.errorText ? 'ERR' : String(entry.status ?? '···'), { fg: failed ? C.bad : C.good, shrink: true }),
                 t(cut(target, 36), { fg: C.text, shrink: true }),
@@ -581,8 +590,8 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
               { key: entry.id, flexDirection: 'row', gap: 1, height: 1, flexShrink: 0 },
               t(clock(entry.timestamp), { fg: C.muted, dim: true }),
               t(entry.level.slice(0, 5).toUpperCase(), { fg: C[logTone(entry.level)] }),
-              t(entry.source, { fg: C.muted }),
-              t(cut(entry.message, 120), { grow: true, truncate: true }),
+              t(entry.source.replace(/^(logcat|simlog):(\w+)-\d+$/, '$2'), { fg: C.muted }),
+              t(cut(shortMessage(entry.message), 200), { grow: true, truncate: true }),
             )),
       ),
     ),
@@ -1306,6 +1315,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
   const [storageApps, setStorageApps] = useState<StorageApp[] | undefined>(undefined);
   const [storageStep, setStorageStep] = useState(0);
+  const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [storageApp, setStorageApp] = useState<string | null>(null);
   const [storageSources, setStorageSources] = useState<StorageSourceInfo[] | undefined>(undefined);
   const [storageSource, setStorageSource] = useState<string | null>(null);
@@ -2433,6 +2443,13 @@ function Dashboard({ client }: { client: RpcClient }) {
         const index = scripts.findIndex((script) => script.name === selectedScript);
         const next = Math.max(0, Math.min(scripts.length - 1, (index < 0 ? 0 : index) + (name === 'up' ? -1 : 1)));
         setSelectedScript(scripts[next]!.name);
+      } else if (active === 'logs' && activeSessionId === NETWORK_SESSION_ID && networkEntries.length > 0) {
+        key.preventDefault();
+        const rows = networkEntries.slice(-MAX_LOGS);
+        const index = rows.findIndex((row) => row.id === selectedRequestId);
+        const next = index < 0 ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, index + (name === 'up' ? -1 : 1)));
+        setSelectedRequestId(rows[next]!.id);
+        showNetworkBody(rows[next]!);
       } else if (active === 'logs' && sources.length > 0) {
         key.preventDefault();
         setSelectedSourceIndex((current) => Math.max(0, Math.min(sources.length - 1, current + (name === 'up' ? -1 : 1))));
@@ -2530,7 +2547,8 @@ function Dashboard({ client }: { client: RpcClient }) {
         onCloseTab: closeTab,
         onAttachSource: attachSource,
         onSelectSource: setSelectedSourceIndex,
-        onNetworkRow: showNetworkBody,
+        onNetworkRow: (entry: NetworkEntry) => { setSelectedRequestId(entry.id); showNetworkBody(entry); },
+        selectedRequestId,
         logFilter,
       });
       break;

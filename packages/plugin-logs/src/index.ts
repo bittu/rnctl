@@ -73,7 +73,9 @@ export default definePlugin({
       const buffer = `${id}\0${stream}`;
       const lines = ((partials.get(buffer) ?? '') + chunk).split('\n');
       partials.set(buffer, lines.pop() ?? '');
-      for (const line of lines) append(id, line.replace(/\r$/, ''), classify(id, line, stream === 'stderr' ? 'warn' : 'info'));
+      // `log stream` prints its own banner before the app's first line.
+      const banner = id.startsWith('simlog:') ? /^(getpwuid_r |Filtering the log data|Timestamp\s+Ty )/ : undefined;
+      for (const line of lines) if (!banner?.test(line)) append(id, line.replace(/\r$/, ''), classify(id, line, stream === 'stderr' ? 'warn' : 'info'));
     };
 
     ctx.bus.on<ProcessOutput>('process:stdout', (payload) => consume(payload, 'stdout'));
@@ -184,9 +186,9 @@ export default definePlugin({
     };
 
     const simulatorPredicate = async (device: string, app: string | undefined): Promise<string> => {
-      // Apple's own frameworks chatter constantly inside every app; keep only their errors.
+      // Apple's frameworks chatter constantly inside every app: keep the app bundle's own output, plus errors.
       const quiet = (process: string): string =>
-        `(${process}) AND (NOT (subsystem BEGINSWITH "com.apple.") OR messageType == error OR messageType == fault)`;
+        `(${process}) AND (senderImagePath CONTAINS "/Bundle/Application/" OR messageType == error OR messageType == fault)`;
       if (app) {
         const { stdout, exitCode } = await ctx.processes.exec('xcrun', ['simctl', 'get_app_container', device, app]);
         const name = exitCode === 0 ? stdout.trim().split('/').pop()?.replace(/\.app$/, '') : undefined;
