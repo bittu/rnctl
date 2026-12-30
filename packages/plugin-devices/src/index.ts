@@ -565,6 +565,69 @@ export default definePlugin({
       },
     });
 
+    /** An app id reaches a device shell, so it is restricted to identifier characters. */
+    const appInput = deviceInput.extend({ app: z.string().regex(/^[\w.-]+$/) });
+    const appAction = (ios: 'terminate' | 'uninstall', android: string[], done: string) => ({
+      inputSchema: appInput,
+      handler: async ({ id, platform, app }: z.infer<typeof appInput>): Promise<ActionResult> => {
+        const device = await resolveDevice(id, platform);
+        if (!device) return { ok: false, message: `Unknown device: ${id}` };
+        const result = device.platform === 'ios'
+          ? iosOnly() ?? await run('xcrun', ['simctl', ios, device.id, app], 60_000)
+          : await run('adb', ['-s', device.id, 'shell', ...android, shellQuote(app)], 60_000);
+        return result.ok ? { ok: true, message: `${done} ${app}` } : result;
+      },
+    });
+    ctx.registerRpc('devices.stopApp', appAction('terminate', ['am', 'force-stop'], 'Stopped'));
+    // pm exits 0 even when it fails; the `adb uninstall` wrapper reports it properly.
+    ctx.registerRpc('devices.uninstallApp', {
+      inputSchema: appInput,
+      handler: async ({ id, platform, app }: z.infer<typeof appInput>): Promise<ActionResult> => {
+        const device = await resolveDevice(id, platform);
+        if (!device) return { ok: false, message: `Unknown device: ${id}` };
+        const missing = { ok: false, message: `${app} is not installed on ${device.name}` };
+        if (device.platform === 'ios') {
+          const unsupported = iosOnly();
+          if (unsupported) return unsupported;
+          // `simctl uninstall` reports success for apps that were never there.
+          if (!(await run('xcrun', ['simctl', 'get_app_container', device.id, app], 30_000)).ok) return missing;
+        }
+        const result = device.platform === 'ios'
+          ? await run('xcrun', ['simctl', 'uninstall', device.id, app], 60_000)
+          : await run('adb', ['-s', device.id, 'uninstall', app], 60_000);
+        if (result.message.includes('DELETE_FAILED_INTERNAL_ERROR')) return missing;
+        return result.ok ? { ok: true, message: `Uninstalled ${app}` } : result;
+      },
+    });
+
+    ctx.registerRpc('devices.delete', {
+      inputSchema: deviceInput,
+      handler: async ({ id, platform }) => {
+        const device = await resolveDevice(id, platform);
+        if (!device) return { ok: false, message: `Unknown device: ${id}` };
+        if (device.platform === 'ios') {
+          const unsupported = iosOnly();
+          if (unsupported) return unsupported;
+          if (device.state !== 'shutdown') await run('xcrun', ['simctl', 'shutdown', device.id], 60_000);
+          const result = await run('xcrun', ['simctl', 'delete', device.id], 60_000);
+          if (!result.ok) return result;
+          emitDeviceChange('device:shutdown', device.id, 'ios');
+          return { ok: true, message: `Deleted ${device.name}` };
+        }
+        const avd = device.avd ?? (device.id.startsWith('emulator-') ? await avdName(device.id) : device.state === 'shutdown' ? device.id : undefined);
+        if (!avd) return { ok: false, message: 'Only emulators can be deleted from rnctl' };
+        const serial = (await discover()).find((item) => item.avd === avd && item.state !== 'shutdown')?.id;
+        if (serial) {
+          const killed = await run('adb', ['-s', serial, 'emu', 'kill'], 30_000);
+          if (!killed.ok) return killed;
+          if (!await waitForExit(serial)) return { ok: false, message: `${serial} did not shut down` };
+          emitDeviceChange('device:shutdown', serial, 'android');
+        }
+        const result = await run(androidCreateCommand().executable, ['delete', 'avd', '-n', avd], 60_000);
+        return result.ok ? { ok: true, message: `Deleted ${avd}` } : result;
+      },
+    });
+
     ctx.registerRpc('devices.runApp', {
       inputSchema: deviceInput.extend({ app: z.string() }),
       handler: async ({ id, platform, app }) => {

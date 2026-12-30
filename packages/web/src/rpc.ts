@@ -150,6 +150,7 @@ export interface ProcessExit {
 
 export interface TweakDevice {
   id: string;
+  name?: string;
   platform: Platform;
   state?: DeviceState;
   booted?: boolean;

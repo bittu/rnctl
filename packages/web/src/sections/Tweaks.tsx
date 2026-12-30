@@ -174,7 +174,7 @@ export default function TweaksSection(): ReactNode {
           ) : (
             <>
               <div className="mb-4 rounded bg-surface px-3 py-2">
-                <KV label="device" value={cut(selected.id, 28)} />
+                <KV label="device" value={cut(selected.name ?? selected.id, 28)} />
                 <KV label="platform" value={selected.platform} tone="accent" />
                 <KV label="kind" value={selected.isEmulator ? 'emulator / simulator' : 'physical device'} />
               </div>

@@ -29,7 +29,7 @@ type Platform = 'ios' | 'android';
 type MetroStatus = 'unknown' | 'running' | 'stopped';
 type PromptKind = 'installApp' | 'runApp' | 'deepLink' | 'storageEdit' | 'perfSourcemap' | 'perfStack' | 'perfApp'
   | 'tweakLocation' | 'tweakBattery' | 'tweakNetwork' | 'tweakPushBundle' | 'tweakPushPayload' | 'e2eConfig'
-  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter' | 'logApp';
+  | 'deviceCreatePlatform' | 'deviceCreateName' | 'deviceErase' | 'logcatPid' | 'logFilter' | 'logApp' | 'stopApp' | 'uninstallApp' | 'deviceDelete';
 interface Notice { text: string; tone: Tone }
 interface ActionResult { ok: boolean; message: string }
 interface MetroRunResult { started: boolean; message?: string; pid?: number }
@@ -96,7 +96,7 @@ interface NetworkEntry {
   responseHeaders: Record<string, string>;
   errorText?: string;
 }
-interface TweakDevice { id: string; platform: Platform; state?: string; booted?: boolean; isEmulator?: boolean }
+interface TweakDevice { id: string; name?: string; platform: Platform; state?: string; booted?: boolean; isEmulator?: boolean }
 interface TweakResult { id: string; platform: Platform; ok: boolean; message: string; status: 'applied' | 'unavailable' | 'error' }
 interface TweakHistoryItem { label: string; result: TweakResult }
 type TweakAction = 'location' | 'dark' | 'light' | 'statusBar' | 'network' | 'battery' | 'push' | 'airplaneOn' | 'airplaneOff' | 'reset';
@@ -155,7 +155,7 @@ function oneLine(value: string | undefined, max: number): string {
 const MAX_LOGS = 200;
 const NETWORK_SESSION_ID = 'network';
 const DEVICE_REFRESH_METHODS = new Set([
-  'devices.boot', 'devices.shutdown', 'devices.coldBoot', 'devices.erase', 'devices.create',
+  'devices.boot', 'devices.shutdown', 'devices.coldBoot', 'devices.erase', 'devices.create', 'devices.delete',
 ]);
 const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'devices', label: 'Devices', key: '1' },
@@ -172,7 +172,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
 
 /** Second footer line: the keys that do something on the current screen. */
 const SCREEN_HINTS: Record<ScreenId, string> = {
-  devices: 'Devices: b/p boot · c cold · e erase · n create · v reverse · f install · a run · I/A build',
+  devices: 'Devices: b/p boot · c cold · e erase · n new · z delete · v reverse · f install · a run · y stop · u uninstall · I/A build',
   logs: 'Logs: 1-5 source · a app · u app default · f regex · Tab tabs · w close · c clear',
   metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
   environment: 'Environment: checks refresh when you open this screen',
@@ -320,7 +320,7 @@ function wiredAction(label: string, tone: Tone, onPress: () => void): ReactNode 
   );
 }
 
-function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onRunBuildIos, onRunBuildAndroid, onColdBoot, onErase, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
+function DeviceActions({ device, width, compact, prompt, promptValue, createPlatform, onBoot, onShutdown, onInstall, onRunApp, onRunBuildIos, onRunBuildAndroid, onColdBoot, onErase, onStopApp, onUninstallApp, onDelete, onReverse, onCreate, onSelectCreatePlatform, onReload, onMenu, onStart, onStop }: {
   device: DeviceInfo | undefined;
   width: number;
   compact: boolean;
@@ -335,6 +335,9 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
   onRunBuildAndroid: () => void;
   onColdBoot: () => void;
   onErase: () => void;
+  onStopApp: () => void;
+  onUninstallApp: () => void;
+  onDelete: () => void;
   onReverse: () => void;
   onCreate: () => void;
   onSelectCreatePlatform: (platform: Platform) => void;
@@ -353,7 +356,23 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
   }
   const booted = device?.state === 'booted';
   // No file picker in the TUI: install takes a typed path, run takes a typed bundle/package id.
-  const promptRows: ReactNode[] = prompt === 'deviceErase'
+  const promptRows: ReactNode[] = prompt === 'deviceDelete'
+    ? [
+      t('⚠ DESTRUCTIVE', { fg: C.bad, bold: true }),
+      t('Removes this device', { fg: C.bad, truncate: true }),
+      t('Type delete then ↵:', { fg: C.warn }),
+      t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+      t('esc = cancel', { fg: C.muted, dim: true }),
+    ]
+    : prompt === 'uninstallApp'
+      ? [
+        t('⚠ Uninstall app', { fg: C.bad, bold: true }),
+        t('Its data is lost', { fg: C.bad, truncate: true }),
+        t('Type the app id:', { fg: C.warn }),
+        t(`${cut(promptValue, width - 3)}▌`, { fg: C.text }),
+        t('↵ uninstall · esc', { fg: C.muted, dim: true }),
+      ]
+      : prompt === 'deviceErase'
     ? [
       t('⚠ DESTRUCTIVE', { fg: C.bad, bold: true }),
       t('Erases ALL data', { fg: C.bad, truncate: true }),
@@ -404,6 +423,9 @@ function DeviceActions({ device, width, compact, prompt, promptValue, createPlat
     wiredAction('e Erase', 'bad', onErase),
     wiredAction('v Reverse', 'accent', onReverse),
     wiredAction('n Create', 'accent', onCreate),
+    wiredAction('y Stop app', 'warn', onStopApp),
+    wiredAction('u Uninstall app', 'bad', onUninstallApp),
+    wiredAction('z Delete device', 'bad', onDelete),
     ...(compact ? [] : [
       wiredAction('r JS reload', 'accent', onReload),
       wiredAction('d Dev menu', 'warn', onMenu),
@@ -479,7 +501,7 @@ function shortMessage(message: string): string {
     .replace(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\s+(?:Db|Df|I|E|F|A)\s+[^[]*\[\d+:[0-9a-f]+\]\s+/, '');
 }
 
-function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter, onEditApp, onDefaultApp }: {
+function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourceIndex, compact, networkEntries, selectedRequestId, requestBody, onSelectTab, onCloseTab, onAttachSource, onSelectSource, onNetworkRow, logFilter, onEditApp, onDefaultApp }: {
   entries: LogEntry[];
   sources: LogSource[];
   sessions: LogSession[];
@@ -488,6 +510,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   compact: boolean;
   networkEntries: NetworkEntry[];
   selectedRequestId: string | null;
+  requestBody: { id: string; text: string } | null;
   logFilter?: string;
   onEditApp: () => void;
   onDefaultApp: () => void;
@@ -502,6 +525,7 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
   const filtered = logPattern ? visible.filter((entry) => logPattern!.test(entry.message)) : visible;
   const networkActive = activeSessionId === NETWORK_SESSION_ID;
   const appSession = sessions.find((session) => session.sessionId === activeSessionId && (session.source === 'android' || session.source === 'ios'));
+  const request = networkActive ? networkEntries.find((entry) => entry.id === selectedRequestId) : undefined;
   const chip = (key: string, label: string, active: boolean, tone: Tone, onPress: () => void): ReactNode => createElement(
     'box',
     {
@@ -614,8 +638,26 @@ function LogsScreen({ entries, sources, sessions, activeSessionId, selectedSourc
               t(cut(shortMessage(entry.message), 200), { grow: true, truncate: true }),
             )),
       ),
+      request
+        ? createElement(
+          'box',
+          { flexDirection: 'column', flexShrink: 0, height: 10, overflow: 'hidden', backgroundColor: C.surface, paddingX: 1 },
+          t(`${request.method} ${request.url}`, { bold: true, truncate: true }),
+          t(`${request.errorText ?? request.status ?? 'pending'} ${request.statusText ?? ''} · ${headerLine(request.responseHeaders)}`, { fg: C.muted, truncate: true }),
+          t(`Request: ${headerLine(request.requestHeaders)}`, { fg: C.muted, truncate: true }),
+          ...(requestBody?.id === request.id ? requestBody.text : 'Loading body…').split('\n').slice(0, 7)
+            .map((line, index) => createElement('text', { key: `body-${index}`, fg: C.text, truncate: true }, line || ' ')),
+        )
+        : null,
     ),
   );
+}
+
+/** Header names worth a glance; credentials are never echoed to the terminal. */
+function headerLine(headers: Record<string, string> | undefined): string {
+  return Object.entries(headers ?? {})
+    .map(([key, value]) => `${key}: ${/^(authorization|cookie|set-cookie|x-api-key|x-auth-token)$/i.test(key) ? '[redacted]' : value}`)
+    .join(' · ') || 'no headers';
 }
 
 function metroAction(label: string, tone: Tone, onPress: () => void): ReactNode {
@@ -961,7 +1003,7 @@ function TweaksScreen({ devices, selectedId, history, event, listWidth, actionWi
         onMouseUp: () => onSelect(device.id),
       },
       t(active ? '▸' : ' ', { fg: active ? C.accent : C.muted, shrink: true }),
-      t(cut(device.id, Math.max(6, listWidth - 12)), { fg: active ? C.text : C.muted, bold: active, shrink: true, truncate: true }),
+      t(cut(device.name ?? device.id, Math.max(6, listWidth - 12)), { fg: active ? C.text : C.muted, bold: active, shrink: true, truncate: true }),
       t(device.platform === 'ios' ? 'iOS' : 'AND', { fg: active ? C.accent : C.muted, shrink: true }),
       t(device.isEmulator === false ? 'dev' : 'emu', { fg: C.muted, dim: true, shrink: true }),
     );
@@ -1018,7 +1060,7 @@ function TweaksScreen({ devices, selectedId, history, event, listWidth, actionWi
           'box',
           { width: actionWidth, flexShrink: 0, flexDirection: 'column', minHeight: 0, overflow: 'hidden' },
           t('Actions', { bold: true }),
-          t(selected ? cut(selected.id, actionWidth - 2) : 'No target selected', { fg: C.muted, dim: true, truncate: true }),
+          t(selected ? cut(selected.name ?? selected.id, actionWidth - 2) : 'No target selected', { fg: C.muted, dim: true, truncate: true }),
           createElement(
             'scrollbox',
             { flexGrow: 1, flexBasis: 0, minHeight: 0, overflow: 'hidden', scrollY: true, scrollbarOptions: { visible: false, showArrows: false } },
@@ -1336,6 +1378,7 @@ function Dashboard({ client }: { client: RpcClient }) {
   const [storageApps, setStorageApps] = useState<StorageApp[] | undefined>(undefined);
   const [storageStep, setStorageStep] = useState(0);
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
+  const [requestBody, setRequestBody] = useState<{ id: string; text: string } | null>(null);
   const [storageApp, setStorageApp] = useState<string | null>(null);
   const [storageSources, setStorageSources] = useState<StorageSourceInfo[] | undefined>(undefined);
   const [storageSource, setStorageSource] = useState<string | null>(null);
@@ -1747,16 +1790,13 @@ function Dashboard({ client }: { client: RpcClient }) {
     void client.call<{ available: boolean; body?: string; base64Encoded?: boolean }>('network.body', { requestId: entry.requestId })
       .then((result) => {
         if (!mounted.current) return;
-        const body = result.body?.replace(/\s+/g, ' ').slice(0, 120) ?? '';
-        setNotice({
-          text: !result.available || !body
-            ? `${entry.method} ${cut(entry.url, 40)}: no body`
-            : `${entry.method} ${cut(entry.url, 30)}: ${body}`,
-          tone: result.available && body ? 'muted' : 'warn',
-        });
+        let text = result.available && result.body ? result.body : 'No body captured';
+        if (result.base64Encoded) text = `Binary body (${result.body?.length ?? 0} base64 characters)`;
+        else { try { text = JSON.stringify(JSON.parse(text), null, 2); } catch { /* not JSON */ } }
+        setRequestBody({ id: entry.id, text: text.slice(0, 2000) });
       })
       .catch((reason: unknown) => {
-        if (mounted.current) setNotice({ text: `network.body: ${reasonText(reason)}`, tone: 'bad' });
+        if (mounted.current) setRequestBody({ id: entry.id, text: `network.body: ${reasonText(reason)}` });
       });
   };
 
@@ -2155,6 +2195,16 @@ function Dashboard({ client }: { client: RpcClient }) {
     setPromptValue('');
   };
 
+  /** Run and stop start from the project's own app id; uninstall deliberately does not. */
+  const startAppPrompt = (kind: 'runApp' | 'stopApp'): void => {
+    if (!selectedDevice) { setNotice({ text: 'Select a device first', tone: 'warn' }); return; }
+    const platform = selectedDevice.platform;
+    startPrompt(kind);
+    void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+      .then((info) => { if (mounted.current) setPromptValue((current) => current || (info.appIds?.[platform] ?? '')); })
+      .catch(() => { /* type it by hand */ });
+  };
+
   const submitPrompt = (): void => {
     const value = promptValue.trim();
     // An empty log filter clears it; every other prompt needs a value.
@@ -2168,6 +2218,17 @@ function Dashboard({ client }: { client: RpcClient }) {
     }
     // Erase and platform choice submit through their own gated handlers, never this generic path.
     if (prompt === 'deviceErase' || prompt === 'deviceCreatePlatform') return;
+    if (prompt === 'deviceDelete') {
+      setPrompt(null);
+      if (value !== 'delete' || !selectedDevice) { setNotice({ text: 'Delete cancelled', tone: 'muted' }); return; }
+      invokeDevice('devices.delete', { id: selectedDevice.id, platform: selectedDevice.platform });
+      return;
+    }
+    if (prompt === 'stopApp' || prompt === 'uninstallApp') {
+      setPrompt(null);
+      if (selectedDevice) invokeDevice(prompt === 'stopApp' ? 'devices.stopApp' : 'devices.uninstallApp', { id: selectedDevice.id, platform: selectedDevice.platform, app: value });
+      return;
+    }
     if (prompt === 'deviceCreateName') {
       const platform = createPlatform;
       setPrompt(null);
@@ -2559,7 +2620,10 @@ function Dashboard({ client }: { client: RpcClient }) {
       if (name === 'b') { invokeDevice('devices.boot', params); return; }
       if (name === 'p') { invokeDevice('devices.shutdown', params); return; }
       if (name === 'f') { startPrompt('installApp'); return; }
-      if (name === 'a') { startPrompt('runApp'); return; }
+      if (name === 'a') { startAppPrompt('runApp'); return; }
+      if (name === 'y') { startAppPrompt('stopApp'); return; }
+      if (name === 'u') { startPrompt('uninstallApp'); return; }
+      if (name === 'z') { startPrompt('deviceDelete'); return; }
       if (name === 'c') { invokeDevice('devices.coldBoot', params); return; }
       if (name === 'e') { startPrompt('deviceErase'); return; }
       if (name === 'v') { invokeDevice('devices.reverse', params); return; }
@@ -2601,6 +2665,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         onSelectSource: setSelectedSourceIndex,
         onNetworkRow: (entry: NetworkEntry) => { setSelectedRequestId(entry.id); showNetworkBody(entry); },
         selectedRequestId,
+        requestBody,
         logFilter,
         onEditApp: editApp,
         onDefaultApp: () => filterByApp(),
@@ -2745,11 +2810,14 @@ function Dashboard({ client }: { client: RpcClient }) {
           onBoot: () => { if (selectedDevice) invokeDevice('devices.boot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onShutdown: () => { if (selectedDevice) invokeDevice('devices.shutdown', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onInstall: () => startPrompt('installApp'),
-          onRunApp: () => startPrompt('runApp'),
+          onRunApp: () => startAppPrompt('runApp'),
           onRunBuildIos: () => runBuild('ios'),
           onRunBuildAndroid: () => runBuild('android'),
           onColdBoot: () => { if (selectedDevice) invokeDevice('devices.coldBoot', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onErase: () => startPrompt('deviceErase'),
+          onStopApp: () => startAppPrompt('stopApp'),
+          onUninstallApp: () => startPrompt('uninstallApp'),
+          onDelete: () => startPrompt('deviceDelete'),
           onReverse: () => { if (selectedDevice) invokeDevice('devices.reverse', { id: selectedDevice.id, platform: selectedDevice.platform }); },
           onCreate: () => startPrompt('deviceCreatePlatform'),
           onSelectCreatePlatform: (platform: Platform) => { setCreatePlatform(platform); setPromptValue(platform === 'ios' ? 'iOS' : 'Android'); },

@@ -17,6 +17,9 @@ export default function DevicesSection(): ReactNode {
   const [eraseText, setEraseText] = useState('');
   const [port, setPort] = useState('8081');
   const [recordSec, setRecordSec] = useState('10');
+  const [defaultApps, setDefaultApps] = useState<Partial<Record<Platform, string>>>({});
+  const [deleteArmed, setDeleteArmed] = useState(false);
+  const [uninstallArmed, setUninstallArmed] = useState(false);
   const [createPlatform, setCreatePlatform] = useState<Platform>('ios');
   const [createName, setCreateName] = useState('');
   const [createType, setCreateType] = useState('');
@@ -41,7 +44,14 @@ export default function DevicesSection(): ReactNode {
 
   useEffect(() => { refreshDevices(); }, [refreshDevices]);
   // Never let an armed erase follow a changed selection.
-  useEffect(() => { setEraseArmed(false); setEraseText(''); }, [selected?.id]);
+  useEffect(() => { setEraseArmed(false); setEraseText(''); setDeleteArmed(false); setUninstallArmed(false); }, [selected?.id]);
+  useEffect(() => {
+    void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+      .then((info) => setDefaultApps(info.appIds ?? {}))
+      .catch(() => { /* the field still accepts a typed id */ });
+  }, [client]);
+  // An empty field means the project's own app.
+  const appId = app.trim() || (selected ? defaultApps[selected.platform] ?? '' : '');
 
   const invoke = async (method: string, params: Record<string, unknown>, label: string, after?: () => void): Promise<void> => {
     setBusy(true);
@@ -161,6 +171,12 @@ export default function DevicesSection(): ReactNode {
                   onClick={() => { setResult(null); setEraseText(''); setEraseArmed(true); }}>
                   Erase…
                 </Btn>
+                {deleteArmed
+                  ? <Btn solid tone="bad" disabled={busy}
+                      onClick={() => { setDeleteArmed(false); void invoke('devices.delete', { id: selected.id, platform: selected.platform }, 'Delete device', refreshDevices); }}>
+                      Confirm delete {cut(selected.name, 24)}
+                    </Btn>
+                  : <Btn tone="bad" disabled={busy} onClick={() => setDeleteArmed(true)}>Delete device…</Btn>}
                 <Btn disabled={busy} onClick={() => void invoke('metro.reload', {}, 'Reload')}>Reload JS</Btn>
                 <Btn disabled={busy} onClick={() => void invoke('metro.devMenu', {}, 'Dev menu')}>Dev menu</Btn>
                 <Btn solid tone="accent" disabled={busy || iosIssue !== null} title={iosIssue ?? 'Build and launch on the selected iOS device'}
@@ -206,13 +222,21 @@ export default function DevicesSection(): ReactNode {
                     </Btn>
                   </div>
                 </Field>
-                <Field label="Run app" hint="Bundle identifier or Android package">
-                  <div className="flex gap-2">
-                    <input className={inputClass} value={app} onChange={(event) => setApp(event.target.value)}
-                      placeholder="com.example.app" />
-                    <Btn disabled={busy || !app} onClick={() => void invoke('devices.runApp', { id: selected.id, platform: selected.platform, app }, 'Run')}>
+                <Field label="App" hint="Bundle identifier or Android package">
+                  <div className="flex flex-wrap gap-2">
+                    <input className={inputClass} value={app} aria-label="App id" onChange={(event) => { setApp(event.target.value); setUninstallArmed(false); }}
+                      placeholder={defaultApps[selected.platform] ?? 'com.example.app'} />
+                    <Btn disabled={busy || !appId} onClick={() => void invoke('devices.runApp', { id: selected.id, platform: selected.platform, app: appId }, 'Run')}>
                       Run
                     </Btn>
+                    <Btn tone="warn" disabled={busy || !appId} onClick={() => void invoke('devices.stopApp', { id: selected.id, platform: selected.platform, app: appId }, 'Stop app')}>
+                      Stop app
+                    </Btn>
+                    {uninstallArmed
+                      ? <Btn solid tone="bad" disabled={busy} onClick={() => { setUninstallArmed(false); void invoke('devices.uninstallApp', { id: selected.id, platform: selected.platform, app: appId }, 'Uninstall'); }}>
+                          Confirm uninstall {cut(appId, 24)}
+                        </Btn>
+                      : <Btn tone="bad" disabled={busy || !appId} onClick={() => setUninstallArmed(true)}>Uninstall…</Btn>}
                   </div>
                 </Field>
                 <Field label="Reverse port" hint="Forward a device TCP port to the host (Android only)">

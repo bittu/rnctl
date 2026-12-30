@@ -275,4 +275,21 @@ describe('newestPhoneImage', () => {
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  it('stops and uninstalls apps, and says when one is not installed', async () => {
+    const { ctx, rpcs, exec } = setupActions();
+    exec.mockImplementation(async (_command: string, args?: string[]) => {
+      if (args?.[0] === 'devices') return { stdout: 'List of devices attached\nemulator-5554\tdevice\n', stderr: '', exitCode: 0 };
+      if (args?.includes('avd')) return { stdout: 'Pixel_9\nOK\n', stderr: '', exitCode: 0 };
+      if (args?.includes('uninstall')) return { stdout: 'Failure [DELETE_FAILED_INTERNAL_ERROR]\n', stderr: '', exitCode: 1 };
+      return { stdout: '{}', stderr: '', exitCode: 0 };
+    });
+    await plugin.setup(ctx);
+    const input = { id: 'emulator-5554', platform: 'android', app: 'com.shop' };
+
+    expect(await rpcs.get('devices.stopApp')!.handler(input)).toEqual({ ok: true, message: 'Stopped com.shop' });
+    expect(exec).toHaveBeenCalledWith('adb', ['-s', 'emulator-5554', 'shell', 'am', 'force-stop', `'com.shop'`], { timeoutMs: 60_000 });
+    expect(await rpcs.get('devices.uninstallApp')!.handler(input)).toMatchObject({ ok: false, message: expect.stringContaining('com.shop is not installed') });
+    expect(rpcs.get('devices.stopApp')!.inputSchema.safeParse({ ...input, app: 'x; reboot' }).success).toBe(false);
+  });
 });

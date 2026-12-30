@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
 
 type Platform = 'ios' | 'android';
-interface Target { id: string; platform: Platform; isEmulator: boolean }
+interface Target {
+  name?: string; id: string; platform: Platform; isEmulator: boolean }
 export interface TweakResult {
   id: string;
   platform: Platform;
@@ -72,19 +73,28 @@ async function booted(ctx: PluginContext): Promise<Target[]> {
     const { stdout } = await ctx.processes.exec('adb', ['devices', '-l']);
     for (const line of stdout.split('\n').slice(1)) {
       const [id, state] = line.trim().split(/\s+/);
-      if (id && state === 'device') targets.push({ id, platform: 'android', isEmulator: id.startsWith('emulator-') });
+      if (!id || state !== 'device') continue;
+      const isEmulator = id.startsWith('emulator-');
+      let name = /model:(\S+)/.exec(line)?.[1]?.replaceAll('_', ' ');
+      if (isEmulator) {
+        try {
+          const avd = await ctx.processes.exec('adb', ['-s', id, 'emu', 'avd', 'name'], { timeoutMs: 5000 });
+          name = avd.stdout.split('\n')[0]?.trim() || name;
+        } catch { /* keep the model name */ }
+      }
+      targets.push({ id, name: name ?? id, platform: 'android', isEmulator });
     }
   } catch { /* adb unavailable */ }
   if (process.platform === 'darwin') {
     try {
       const { stdout } = await ctx.processes.exec('xcrun', ['simctl', 'list', 'devices', '-j']);
       const parsed = JSON.parse(stdout) as {
-        devices?: Record<string, Array<{ udid?: string; state?: string; isAvailable?: boolean }>>;
+        devices?: Record<string, Array<{ udid?: string; name?: string; state?: string; isAvailable?: boolean }>>;
       };
       for (const list of Object.values(parsed.devices ?? {})) {
         for (const device of list) {
           if (device.udid && device.state === 'Booted' && device.isAvailable !== false) {
-            targets.push({ id: device.udid, platform: 'ios', isEmulator: true });
+            targets.push({ id: device.udid, name: device.name ?? device.udid, platform: 'ios', isEmulator: true });
           }
         }
       }
