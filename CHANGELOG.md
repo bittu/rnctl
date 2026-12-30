@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The web dashboard's Tweaks list shows device names instead of identifiers.
+
 ## 0.4.0 — 2026-12-30
 
 ### Added

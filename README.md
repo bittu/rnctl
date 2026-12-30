@@ -2,6 +2,8 @@
 
 One mission control for React Native. Boot simulators and emulators, run Metro, stream unified native + JS logs, inspect network traffic and app storage, sample frame rate, tweak device state, run E2E flows — and expose all of it to AI coding agents over MCP. No Xcode or Android Studio required for day-to-day work.
 
+![The rnctl web dashboard: logs, network requests, devices and device tweaks](docs/images/demo.gif)
+
 > **Public beta.** Verified on an iOS simulator and an Android emulator on macOS. Physical devices, Linux and Windows hosts, and Detox are not verified yet; please [report what breaks](https://github.com/bittu/rnctl/issues).
 
 ## Prerequisites
@@ -32,6 +34,14 @@ node packages/cli/dist/bin.js
 ```
 
 Both dashboards show the same ten sections: **Devices, Logs, Metro, Environment, Broadcast, Storage, Perf, Tweaks, E2E, Plugins**. The terminal UI is OpenTUI (mouse + keyboard); `rnctl web` opens the browser dashboard on the same live daemon.
+
+## Screenshots
+
+| Logs | Network |
+| :--- | :--- |
+| ![Native and JavaScript logs side by side](docs/images/web-logs.png) | ![A request with its headers](docs/images/web-network.png) |
+| **Devices** | **Tweaks** |
+| ![Device list and actions](docs/images/web-devices.png) | ![Location, appearance and network tweaks](docs/images/web-tweaks.png) |
 
 ## CLI commands
 
