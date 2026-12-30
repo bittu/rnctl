@@ -91,20 +91,18 @@ The first command that needs it starts one background daemon per project. The te
 | Native logs + JS `console` output | ✅ | ✅ |
 | Native logs filtered to your app (changeable, `*` for all) | ✅ | ✅ |
 | Network capture (HTTP(S), bodies, copy as cURL) | ✅ RN 0.83+ | ✅ RN 0.83+ |
-| WebSocket frames | ❌ RN Network-domain limit | ❌ same |
 | Storage: AsyncStorage read / write / delete | ✅ | ✅ (debuggable builds) |
 | Storage: generic SQLite | ✅ | ✅ (debuggable builds) |
 | Storage: MMKV read / write / delete | ✅ | ✅ (debuggable builds) |
-| Storage: SecureStore / Keychain | ❌ | ❌ |
-| Frame and jank sampling | ❌ | ✅ (`gfxinfo`) |
+| Frame and jank sampling | Not yet | ✅ (`gfxinfo`) |
 | Memory / CPU usage | ✅ | ✅ |
 | Crash collection, JS symbolication | ✅ | ✅ |
 | Tweaks | location and GPS routes, appearance, status bar (airplane mode is status bar only) | location and GPS routes, appearance, network, battery, airplane |
-| Mock push | ✅ (the app must have notification permission) | ❌ needs root/FCM |
+| Mock push | ✅ (the app must have notification permission) | Not yet |
 | Broadcast: reload, shake / dev menu, deep link, dark mode | ✅ | ✅ |
 | E2E: Maestro | ✅ | ✅ (see note below) |
-| E2E: maestro-runner | ✅ | ⚠️ element matching failed (see note below) |
-| E2E: Detox | ⚠️ not verified | ⚠️ not verified |
+| E2E: maestro-runner | ✅ | Experimental (see note below) |
+| E2E: Detox | Experimental | Experimental |
 
 Verified on an iPhone 18 Pro simulator (iOS 27) and a Pixel 9 emulator (Android 15) with a bare React Native 0.89 app and an Expo SDK 58 app. GPS route playback on Android is covered by tests only. Physical devices, Linux hosts and Windows are not verified.
 
@@ -131,9 +129,15 @@ Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discove
 
 More in [docs/troubleshooting.md](./docs/troubleshooting.md).
 
-## Known limitations
+## Not supported yet
 
-SecureStore/Keychain is not supported; MMKV encrypted stores need the app's encryption key supplied in the storage explorer; iOS frame-rate sampling is unavailable; WebSocket frame capture is blocked by React Native's Network domain; Android mock push is unsupported. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
+- WebSocket frames (React Native's debugging protocol does not expose them)
+- SecureStore and Keychain storage
+- Frame-rate and jank sampling on iOS
+- Mock push on Android (needs root or FCM)
+- Detox, and maestro-runner on Android, are experimental
+
+Encrypted MMKV stores work once you supply the app's encryption key in the storage explorer. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 
 ## Development
 
