@@ -372,7 +372,15 @@ export default definePlugin({
           ...simulators.map((device) => list('ios', device)),
           ...serials.map((device) => list('android', device)),
         ])).flat();
-        return { apps };
+        const info = ctx.getRpc?.('project.info');
+        const project = await Promise.resolve(info?.handler(info.inputSchema.parse({}))).catch(() => undefined) as
+          { appIds?: Record<string, string> } | undefined;
+        const own = (app: StorageApp): boolean => {
+          const id = project?.appIds?.[app.platform];
+          return Boolean(id) && (app.id === id || app.id.startsWith(`${id}.`));
+        };
+        // The project's own app is what the developer came for, so it leads the list.
+        return { apps: apps.sort((left, right) => Number(own(right)) - Number(own(left))) };
       },
     });
 

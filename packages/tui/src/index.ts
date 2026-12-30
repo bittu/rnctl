@@ -1469,7 +1469,12 @@ function Dashboard({ client }: { client: RpcClient }) {
       case 'location': startPrompt('tweakLocation'); return;
       case 'battery': startPrompt('tweakBattery'); return;
       case 'network': startPrompt('tweakNetwork'); return;
-      case 'push': startPrompt('tweakPushBundle'); return;
+      case 'push':
+        startPrompt('tweakPushBundle');
+        void client.call<{ appIds?: Partial<Record<Platform, string>> }>('project.info', {})
+          .then((info) => { if (mounted.current) setPromptValue((current) => current || (info.appIds?.ios ?? '')); })
+          .catch(() => { /* type it by hand */ });
+        return;
       case 'airplaneOn': invokeTweak('tweaks.airplane.set', { ...params, enabled: true }, label, target); return;
       case 'airplaneOff': invokeTweak('tweaks.airplane.set', { ...params, enabled: false }, label, target); return;
       case 'dark': invokeTweak('tweaks.appearance.set', { ...params, mode: 'dark' }, label, target); return;
@@ -2351,6 +2356,7 @@ function Dashboard({ client }: { client: RpcClient }) {
         }
         invokeTweak('tweaks.network.set', { ...base, profile }, label, target);
       } else if (prompt === 'tweakPushBundle') {
+        if (!/^[\w.-]+$/.test(value)) { setNotice({ text: 'Enter a bundle id such as com.example.app', tone: 'warn' }); return; }
         setPushBundleId(value);
         setPrompt('tweakPushPayload');
         setPromptValue('');
