@@ -10,4 +10,4 @@ npx @rnctl/cli mcp      # MCP server for AI agents (stdio)
 ```
 
 Dashboard sections: Devices, Logs, Metro, Environment, Broadcast, Storage, Perf, Tweaks, E2E.
-Requires Node >= 26.4. Full docs: [AGENTS.md](https://github.com/bittu/rnctl/blob/main/AGENTS.md).
+Requires Node >= 24; the terminal dashboard requires Node >= 26.4. Full docs: [AGENTS.md](https://github.com/bittu/rnctl/blob/main/AGENTS.md).

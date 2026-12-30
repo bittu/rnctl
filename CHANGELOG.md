@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The web dashboard, CLI commands and MCP server now run on Node 24. Only the terminal dashboard needs Node 26.4+.
+- On an older Node, rnctl explains what to do instead of crashing.
+
 ## 0.4.1 — 2026-12-30
 
 - A new logo, with a short startup animation in both dashboards. Any key skips it; `RNCTL_NO_SPLASH=1` turns it off in the terminal.
