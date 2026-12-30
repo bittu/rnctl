@@ -29,7 +29,7 @@ function registerPluginTools(server: McpServer, ctx: PluginContext): void {
 }
 
 function buildServer(source: PluginContext): McpServer {
-  const server = new McpServer({ name: 'rnctl', version: '0.4.0' });
+  const server = new McpServer({ name: 'rnctl', version: '0.4.1' });
   const run = createToolRunner(source);
 
   for (const tool of TOOLS) {
@@ -130,7 +130,7 @@ async function startHttp(source: PluginContext): Promise<void> {
 
 export default definePlugin({
   name: '@rnctl/plugin-mcp',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Local Model Context Protocol server for AI coding agents',
   async setup(ctx) {
     // shortcut: stdio is the default; --http adds a local-only Streamable HTTP endpoint.

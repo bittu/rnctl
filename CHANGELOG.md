@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 — 2026-12-30
 
 - A new logo, with a short startup animation in both dashboards. Any key skips it; `RNCTL_NO_SPLASH=1` turns it off in the terminal.
 - The web dashboard's Tweaks list shows device names instead of identifiers.

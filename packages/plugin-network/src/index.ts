@@ -104,7 +104,7 @@ export function readableBody(body: { body?: string; base64Encoded?: boolean } | 
 
 export default definePlugin({
   name: '@rnctl/plugin-network',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Zero-SDK network request inspection via Metro CDP',
   async setup(ctx: PluginContext) {
     // shortcut: WebSocket frame inspection is not supported by RN 0.83's Network domain.

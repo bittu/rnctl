@@ -169,7 +169,7 @@ export function writeMmkvValue(store: MmkvValues, key: string, value: string): v
 
 export default definePlugin({
   name: '@rnctl/plugin-storage',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Inspect and edit AsyncStorage, SQLite and MMKV in app containers',
   async setup(ctx: PluginContext) {
     const androidSerials = async (): Promise<string[]> => {

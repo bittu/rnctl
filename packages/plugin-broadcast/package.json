@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-broadcast",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Broadcast actions to all booted React Native devices",
   "type": "module",
   "main": "./dist/index.js",

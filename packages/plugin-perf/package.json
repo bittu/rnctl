@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-perf",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Hermes crash collection, symbolication and Android frame-rate sampling",
   "type": "module",
   "main": "./dist/index.js",

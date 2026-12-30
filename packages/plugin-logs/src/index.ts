@@ -39,7 +39,7 @@ async function projectAppId(ctx: PluginContext, platform: 'ios' | 'android'): Pr
 
 export default definePlugin({
   name: '@rnctl/plugin-logs',
-  version: '0.4.0',
+  version: '0.4.1',
   description: 'Unified native + JS log multiplexing',
   async setup(ctx) {
     const entries: LogEntry[] = [];
