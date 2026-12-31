@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { definePlugin, shellQuote, z, type DeviceInfo, type ProcessExit } from '@rnctl/sdk';
 
 interface SimctlDevice {
@@ -8,10 +8,20 @@ interface SimctlDevice {
   udid?: string;
   state?: string;
   isAvailable?: boolean;
+  dataPath?: string;
+}
+
+/** On a fresh Mac no simulator has been used yet, so offer the newest runtime, not an empty list. */
+function showNewestRuntime(devices: DeviceInfo[]): void {
+  const versions = devices.map((device) => device.os ?? '');
+  versions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const device of devices) {
+    if ((device.os ?? '') === versions[0]) delete device.unused;
+  }
 }
 
 /** Parses `xcrun simctl list devices -j` output. */
-export function parseSimctl(output: string): DeviceInfo[] {
+export function parseSimctl(output: string, exists: (path: string) => boolean = existsSync): DeviceInfo[] {
   const parsed = JSON.parse(output) as { devices?: Record<string, SimctlDevice[]> };
   const devices: DeviceInfo[] = [];
   for (const [runtime, list] of Object.entries(parsed.devices ?? {})) {
@@ -19,15 +29,19 @@ export function parseSimctl(output: string): DeviceInfo[] {
     const os = version ? `${version[1]} ${version[2]!.replaceAll('-', '.')}` : undefined;
     for (const device of list) {
       if (!device.udid || device.isAvailable === false) continue;
+      // A simulator that was created or booted has a folder; an untouched Xcode default does not.
+      const unused = device.state !== 'Booted' && device.dataPath !== undefined && !exists(dirname(device.dataPath));
       devices.push({
         id: device.udid,
         name: device.name ?? device.udid,
         platform: 'ios',
         state: device.state === 'Booted' ? 'booted' : 'shutdown',
         ...(os ? { os } : {}),
+        ...(unused ? { unused } : {}),
       });
     }
   }
+  if (devices.every((device) => device.unused)) showNewestRuntime(devices);
   return devices;
 }
 

@@ -4,6 +4,18 @@
 
 - The web dashboard, CLI commands and MCP server now run on Node 24. Only the terminal dashboard needs Node 26.4+.
 - On an older Node, rnctl explains what to do instead of crashing.
+- `rnctl doctor` prints your environment, ready to paste into a bug report.
+- Copy as cURL now includes the request body, with secrets blanked. "Copy with credentials" copies the request as sent.
+- Save logs to a file, and export network requests as HAR, from both dashboards.
+- The web E2E screen picks from booted devices instead of asking for an ID.
+- A cancelled E2E run shows as cancelled, not as an error.
+- Storage shows which platform, device and app you are editing, including in the write confirmation.
+- Fixed: switching apps quickly in Storage could show one device's entries under another.
+- Devices booted or shut down outside rnctl now appear by themselves, as do newly installed apps while Storage is open.
+- A Refresh button on the web, and `R` in the terminal, reload the current screen.
+- Simulators that Xcode registered but you never used are hidden. Show them from the Devices screen (`h` in the terminal).
+- Fixed: a failed Detox run showed no reason.
+- Fixed: symbolicating a stack with dev server URLs left a stray `http:` before file paths.
 
 ## 0.4.1 — 2026-12-30
 

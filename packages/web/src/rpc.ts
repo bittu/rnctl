@@ -9,6 +9,24 @@ export interface Device {
   platform: Platform;
   state: DeviceState;
   os?: string;
+  unused?: boolean;
+}
+
+/** The device's name with a short id, to tell apart two devices that share a name. */
+export function deviceName(devices: Device[], platform: Platform, id: string): string {
+  const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
+  const shortId = id.length > 14 ? id.slice(0, 8) : id;
+  return name && name !== id ? `${name} (${shortId})` : shortId;
+}
+
+/** Names the copy of an app being edited, since the same app id can be installed on several devices. */
+export function deviceLabel(devices: Device[], platform: Platform, id: string): string {
+  return `${platform === 'ios' ? 'iOS' : 'Android'} · ${deviceName(devices, platform, id)}`;
+}
+
+/** Returns the current value when a poll brought nothing new, so React does not re-render. */
+export function keepIfSame<T>(current: T, next: T): T {
+  return JSON.stringify(current) === JSON.stringify(next) ? current : next;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -89,6 +107,9 @@ export interface NetworkEntry {
   durationMs?: number;
   requestHeaders: Record<string, string>;
   responseHeaders: Record<string, string>;
+  requestBody?: string;
+  /** The request had a body that was too large, binary or cut short, so it cannot be replayed. */
+  requestBodyIncomplete?: boolean;
   errorText?: string;
 }
 
@@ -198,7 +219,7 @@ export interface E2eRun {
   device: string;
   platform: Platform;
   configuration?: string;
-  state: 'running' | 'passed' | 'failed' | 'error';
+  state: 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
   startedAt: number;
   finishedAt?: number;
   exitCode?: number;

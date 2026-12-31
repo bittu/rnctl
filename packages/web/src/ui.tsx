@@ -141,9 +141,45 @@ export function redactHeaders(headers: Record<string, string> | undefined): Arra
   return Object.entries(headers ?? {}).map(([key, value]) => [key, SECRET_HEADERS.test(key.trim()) ? '[redacted]' : value]);
 }
 
+const SECRET_FIELD = /token|secret|passw|pwd|auth|signature|session|api[-_]?key|otp/i;
+
+/** `name=value` pairs joined by `&`. */
+const FORM_BODY = /^[^=&\s{<]+=[^&\s]*(&[^=&\s]+=[^&\s]*)*$/;
+
+/** Blanks secret-named fields in a JSON or form body; a body in any other format is left out. */
+export function redactBody(body: string): string | undefined {
+  const walk = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(walk);
+    if (value === null || typeof value !== 'object') return value;
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, SECRET_FIELD.test(key) ? '[redacted]' : walk(item)]));
+  };
+  try {
+    return JSON.stringify(walk(JSON.parse(body)));
+  } catch { /* not JSON */ }
+  if (!FORM_BODY.test(body)) return undefined;
+  const form = new URLSearchParams(body);
+  for (const key of [...form.keys()]) if (SECRET_FIELD.test(key)) form.set(key, 'redacted');
+  return form.toString();
+}
+
+function redactUrl(raw: string): string {
+  try {
+    const url = new URL(raw);
+    const secret = [...url.searchParams.keys()].filter((key) => SECRET_FIELD.test(key) || /^key$/i.test(key));
+    if (!secret.length && !url.username && !url.password) return raw;
+    for (const key of secret) url.searchParams.set(key, 'redacted');
+    url.username = '';
+    url.password = '';
+    return url.toString();
+  } catch {
+    return raw;
+  }
+}
+
 export function redactEntry(entry: NetworkEntry): NetworkEntry {
   return {
     ...entry,
+    ...(entry.requestBody === undefined ? {} : { requestBody: redactBody(entry.requestBody) }),
     requestHeaders: Object.fromEntries(redactHeaders(entry.requestHeaders)),
     responseHeaders: Object.fromEntries(redactHeaders(entry.responseHeaders)),
   };
@@ -176,13 +212,20 @@ export function JsonTree({ value, name, depth = 0 }: { value: unknown; name?: st
   );
 }
 
-/** shortcut: request postData is not captured by this CDP Network domain; non-GET commands omit --data. */
-export function toCurl(entry: NetworkEntry): string {
+/**
+ * Without `credentials` the command is safe to share: secret headers, query parameters and body
+ * fields are removed or blanked. With it, the request is reproduced as it was sent.
+ */
+export function toCurl(entry: NetworkEntry, { credentials = false } = {}): string {
   const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
-  const parts = [entry.method === 'GET' ? 'curl' : `curl -X ${entry.method}`, quote(entry.url)];
-  for (const [key, value] of redactHeaders(entry.requestHeaders)) {
-    if (value === '[redacted]') continue;
-    parts.push('-H', quote(`${key}: ${value}`));
+  const parts = [entry.method === 'GET' ? 'curl' : `curl -X ${entry.method}`, quote(credentials ? entry.url : redactUrl(entry.url))];
+  const body = entry.requestBody === undefined || credentials ? entry.requestBody : redactBody(entry.requestBody);
+  for (const [key, value] of credentials ? Object.entries(entry.requestHeaders) : redactHeaders(entry.requestHeaders)) {
+    // curl sets the length itself, and the captured body is already decompressed.
+    if (value === '[redacted]' || /^content-(length|encoding)$/i.test(key)) continue;
+    if (/^accept-encoding$/i.test(key)) parts.push('--compressed');
+    else parts.push('-H', quote(`${key}: ${value}`));
   }
+  if (body !== undefined) parts.push('--data-raw', quote(body));
   return parts.join(' ');
 }

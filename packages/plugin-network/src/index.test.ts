@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { isSupportedVersion } from './index.js';
+import plugin, { isSupportedVersion, capturedBody } from './index.js';
 import { WebSocketServer } from 'ws';
 
 describe('version gate', () => {
@@ -70,5 +70,14 @@ describe('sharing the app with another debugger', () => {
       vi.unstubAllGlobals();
       server.close();
     }
+  });
+});
+
+describe('capturedBody', () => {
+  it('keeps a whole text body and flags one that cannot be replayed', () => {
+    expect(capturedBody('{"a":1}')).toEqual({ requestBody: '{"a":1}' });
+    expect(capturedBody('')).toEqual({});
+    expect(capturedBody('[Preview unavailable]')).toEqual({ requestBodyIncomplete: true });
+    expect(capturedBody('abc\n... [truncated, showing 3 of 9 bytes]')).toEqual({ requestBodyIncomplete: true });
   });
 });

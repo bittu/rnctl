@@ -1,10 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import type { StorageApp, StorageEntry, StorageSource } from '../rpc';
-import { useDashboard } from '../App';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { deviceLabel, deviceName, keepIfSame, type StorageApp, StorageEntry, StorageSource } from '../rpc';
+import { POLL_MS, useDashboard } from '../App';
 import { Btn, Empty, Field, Panel, Pill, inputClass, reasonText } from '../ui';
 
+const appKey = (item: StorageApp): string => `${item.platform}-${item.device}-${item.id}`;
+
 export default function StorageSection(): ReactNode {
-  const { client, notify } = useDashboard();
+  const { client, devices, notify, active, refreshTick } = useDashboard();
+  // Bumped on every app or source change, so a late reply from the previous device is dropped.
+  const selection = useRef(0);
   const [apps, setApps] = useState<StorageApp[] | null>(null);
   const [app, setApp] = useState<StorageApp | null>(null);
   const [sources, setSources] = useState<StorageSource[] | null>(null);
@@ -18,13 +22,48 @@ export default function StorageSection(): ReactNode {
   const [busy, setBusy] = useState(false);
   const [cryptKey, setCryptKey] = useState('');
 
+  // Apps are installed outside rnctl, so the list is re-read while this screen is open.
   useEffect(() => {
-    void client.call<{ apps: StorageApp[] }>('storage.apps')
-      .then((result) => setApps(result.apps))
-      .catch((reason: unknown) => { notify(`storage.apps: ${reasonText(reason)}`, 'bad'); setApps([]); });
-  }, [client, notify]);
+    if (active !== 'storage') return;
+    let live = true;
+    let busyListing = false;
+    const load = (): void => {
+      if (busyListing || document.hidden) return;
+      busyListing = true;
+      void client.call<{ apps: StorageApp[] }>('storage.apps')
+        .then((result) => {
+          if (live) setApps((current) => keepIfSame(current, result.apps));
+        })
+        .catch((reason: unknown) => {
+          if (!live) return;
+          notify(`storage.apps: ${reasonText(reason)}`, 'bad');
+          setApps((current) => current ?? []);
+        })
+        .finally(() => { busyListing = false; });
+    };
+    load();
+    const timer = setInterval(load, POLL_MS);
+    return () => { live = false; clearInterval(timer); };
+  }, [client, notify, active, refreshTick, devices]);
+
+  // Refresh also re-reads the open app. Polling does not: it would overwrite a value being edited.
+  useEffect(() => {
+    if (!refreshTick || !app) return;
+    const ticket = selection.current;
+    const where = { app: app.id, platform: app.platform, device: app.device };
+    void client.call<{ sources: StorageSource[] }>('storage.sources', where)
+      .then((result) => { if (ticket === selection.current) setSources(result.sources); })
+      .catch((reason: unknown) => notify(`storage.sources: ${reasonText(reason)}`, 'bad'));
+    if (!source) return;
+    void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
+      ...where, source: source.id, kind: source.kind, limit: 200, cryptKey: cryptKey || undefined,
+    })
+      .then((result) => { if (ticket === selection.current && result.available) setEntries(result.entries); })
+      .catch((reason: unknown) => notify(`storage.read: ${reasonText(reason)}`, 'bad'));
+  }, [refreshTick]);
 
   const openApp = (next: StorageApp): void => {
+    const ticket = ++selection.current;
     setApp(next);
     setSources(null);
     setSource(null);
@@ -32,8 +71,11 @@ export default function StorageSection(): ReactNode {
     setSelectedKey(null);
     setMessage(null);
     void client.call<{ sources: StorageSource[] }>('storage.sources', { app: next.id, platform: next.platform, device: next.device })
-      .then((result) => setSources(result.sources))
-      .catch((reason: unknown) => { notify(`storage.sources: ${reasonText(reason)}`, 'bad'); setSources([]); });
+      .then((result) => { if (ticket === selection.current) setSources(result.sources); })
+      .catch((reason: unknown) => {
+        notify(`storage.sources: ${reasonText(reason)}`, 'bad');
+        if (ticket === selection.current) setSources([]);
+      });
   };
 
   const openSource = (next: StorageSource): void => {
@@ -42,6 +84,9 @@ export default function StorageSection(): ReactNode {
       return;
     }
     if (!app) return;
+    const ticket = ++selection.current;
+    setConfirming(false);
+    setConfirmText('');
     setSource(next);
     setEntries([]);
     setSelectedKey(null);
@@ -50,6 +95,7 @@ export default function StorageSection(): ReactNode {
       app: app.id, platform: app.platform, device: app.device, source: next.id, kind: next.kind, limit: 200, cryptKey: cryptKey || undefined,
     })
       .then((result) => {
+        if (ticket !== selection.current) return;
         if (!result.available) {
           setMessage(result.reason ?? 'Storage read is unavailable');
           return;
@@ -58,7 +104,10 @@ export default function StorageSection(): ReactNode {
         setSelectedKey(result.entries[0]?.key ?? null);
         setDraft(result.entries[0]?.value ?? '');
       })
-      .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.read: ${reasonText(reason)}`, 'bad'); });
+      .catch((reason: unknown) => {
+        notify(`storage.read: ${reasonText(reason)}`, 'bad');
+        if (ticket === selection.current) setMessage(reasonText(reason));
+      });
   };
 
   const startEdit = (entry: StorageEntry): void => {
@@ -71,6 +120,7 @@ export default function StorageSection(): ReactNode {
   const remove = (): void => {
     if (!app || !source || !selectedKey) return;
     setBusy(true);
+    const ticket = selection.current;
     void client.call<{ deleted: boolean; reason?: string }>('storage.delete', {
       app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind,
       key: selectedKey, confirm: true, cryptKey: cryptKey || undefined,
@@ -83,7 +133,7 @@ export default function StorageSection(): ReactNode {
         setSelectedKey(null);
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
           app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind, limit: 200, terminate: false,
-        }).then((r) => { if (r.available) setEntries(r.entries); }).catch(() => { /* delete result already reported */ });
+        }).then((r) => { if (ticket === selection.current && r.available) setEntries(r.entries); }).catch(() => { /* delete result already reported */ });
       })
       .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.delete: ${reasonText(reason)}`, 'bad'); })
       .finally(() => setBusy(false));
@@ -92,6 +142,7 @@ export default function StorageSection(): ReactNode {
   const write = (): void => {
     if (!app || !source || !selectedKey) return;
     setBusy(true);
+    const ticket = selection.current;
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
       app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind,
       key: selectedKey, value: draft, confirm: true, cryptKey: cryptKey || undefined,
@@ -105,16 +156,17 @@ export default function StorageSection(): ReactNode {
         if (!result.written) return;
         void client.call<{ available: boolean; entries: StorageEntry[] }>('storage.read', {
           app: app.id, platform: app.platform, device: app.device, source: source.id, kind: source.kind, limit: 200, terminate: false,
-        }).then((r) => { if (r.available) setEntries(r.entries); }).catch(() => { /* write result already reported */ });
+        }).then((r) => { if (ticket === selection.current && r.available) setEntries(r.entries); }).catch(() => { /* write result already reported */ });
       })
       .catch((reason: unknown) => { setMessage(reasonText(reason)); notify(`storage.write: ${reasonText(reason)}`, 'bad'); })
       .finally(() => setBusy(false));
   };
 
+  const target = app ? deviceLabel(devices, app.platform, app.device) : '';
   const step = !app ? 0 : !source ? 1 : 2;
 
   return (
-    <Panel title="Storage" subtitle={`step ${step + 1} of 3 · ${app?.id ?? 'select an app'}`}>
+    <Panel title="Storage" subtitle={`step ${step + 1} of 3 · ${app ? `${target} · ${app.id}` : 'select an app'}`}>
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
         <div>
           <h3 className="mb-2 font-display text-base font-semibold">1 · Apps</h3>
@@ -123,10 +175,11 @@ export default function StorageSection(): ReactNode {
           ) : (
             <div className="mb-6 max-h-52 space-y-1 overflow-auto">
               {apps.map((item) => (
-                <button key={`${item.platform}-${item.device}-${item.id}`} type="button" onClick={() => openApp(item)}
-                  className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${app === item ? 'bg-raised' : 'hover:bg-surface'}`}>
+                <button key={appKey(item)} type="button" onClick={() => openApp(item)}
+                  className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${app && appKey(app) === appKey(item) ? 'bg-raised' : 'hover:bg-surface'}`}>
                   <Pill tone={item.platform === 'ios' ? 'accent' : 'good'}>{item.platform}</Pill>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-inktext">{item.id}</span>
+                  <span className="shrink-0 text-[11px] text-muted">{deviceName(devices, item.platform, item.device)}</span>
                 </button>
               ))}
             </div>
@@ -163,6 +216,12 @@ export default function StorageSection(): ReactNode {
 
         <div>
           <h3 className="mb-2 font-display text-base font-semibold">3 · Entries</h3>
+          {app && source && (
+            <div className="mb-2 flex items-center gap-2 rounded bg-surface px-3 py-2 font-mono text-xs">
+              <Pill tone={app.platform === 'ios' ? 'accent' : 'good'}>{app.platform}</Pill>
+              <span className="min-w-0 break-all text-inktext">{target} · {app.id}</span>
+            </div>
+          )}
           {!source ? (
             <Empty>Select an app and a storage source to read its entries.</Empty>
           ) : entries.length === 0 ? (
@@ -198,7 +257,7 @@ export default function StorageSection(): ReactNode {
                     </div>
                   ) : (
                     <div className="mt-3 space-y-2 rounded border border-warn/40 p-3">
-                      <p className="text-xs text-warn">This changes the app&apos;s store directly. Type <code className="font-mono font-semibold">write</code> to confirm.</p>
+                      <p className="text-xs text-warn">This changes the app&apos;s store on <strong>{target}</strong> directly. Type <code className="font-mono font-semibold">write</code> to confirm.</p>
                       <div className="flex gap-2">
                         <input className={`${inputClass} max-w-xs`} value={confirmText} placeholder="write"
                           onChange={(event) => setConfirmText(event.target.value)} />

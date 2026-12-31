@@ -42,7 +42,7 @@ function shortMessage(message: string): string {
 }
 
 export default function LogsSection(): ReactNode {
-  const { client, notify, entries, clearEntries, networkEntries } = useDashboard();
+  const { client, notify, entries, clearEntries, networkEntries, refreshTick } = useDashboard();
   const [sources, setSources] = useState<LogSource[]>([]);
   const [panes, setPanes] = useState<Pane[]>([{ key: 'all', label: 'All', sourceId: 'all', level: '', regex: '' }]);
   const [view, setView] = useState<'logs' | 'network'>('logs');
@@ -50,6 +50,8 @@ export default function LogsSection(): ReactNode {
   const [networkRows, setNetworkRows] = useState<NetworkEntry[]>([]);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
+  /** The selected request before redaction, for "Copy with credentials". */
+  const [unredacted, setUnredacted] = useState<NetworkEntry | null>(null);
   const [body, setBody] = useState<{ requestId: string; text?: string; base64Encoded?: boolean } | null>(null);
 
   useEffect(() => {
@@ -62,7 +64,7 @@ export default function LogsSection(): ReactNode {
     void client.call<{ entries: NetworkEntry[] }>('network.list', { limit: 200 })
       .then((result) => setNetworkRows(result.entries.map(redactEntry)))
       .catch((reason: unknown) => notify(`network.list: ${reasonText(reason)}`, 'bad'));
-  }, [client, notify]);
+  }, [client, notify, refreshTick]);
 
   const closePane = (pane: Pane): void => {
     if (pane.sessionId) {
@@ -104,6 +106,12 @@ export default function LogsSection(): ReactNode {
       .catch((reason: unknown) => notify(`logs.attach: ${reasonText(reason)}`, 'bad'));
   };
 
+  const save = (method: 'logs.export' | 'network.export', params: unknown = {}): void => {
+    void client.call<{ saved: boolean; message: string }>(method, params)
+      .then((result) => notify(result.message, result.saved ? 'good' : 'warn'))
+      .catch((reason: unknown) => notify(`${method}: ${reasonText(reason)}`, 'bad'));
+  };
+
   const openSource = (source: LogSource): void => {
     if (source.id === 'network') {
       setView('network');
@@ -143,9 +151,26 @@ export default function LogsSection(): ReactNode {
   const selectRequest = (row: NetworkEntry): void => {
     setSelectedRequest(row.id);
     setBody(null);
+    setUnredacted(null);
+    // Fetched now, not on click: browsers only allow a clipboard write straight from the click.
+    void client.call<{ entries: NetworkEntry[] }>('network.list', { limit: 500 })
+      .then((result) => setUnredacted(result.entries.find((entry) => entry.id === row.id) ?? null))
+      .catch(() => { /* the button stays disabled */ });
     void client.call<{ available: boolean; body?: string; base64Encoded?: boolean }>('network.body', { requestId: row.requestId })
       .then((result) => setBody({ requestId: row.requestId, text: result.body, base64Encoded: result.base64Encoded }))
       .catch(() => setBody({ requestId: row.requestId }));
+  };
+
+  const copyCurl = (entry: NetworkEntry, credentials: boolean): void => {
+    const command = toCurl(entry, { credentials });
+    if (!navigator.clipboard?.writeText) { notify(command, 'muted'); return; }
+    const notes = [
+      credentials ? 'includes credentials, so do not paste it anywhere public' : '',
+      entry.requestBodyIncomplete ? 'the request body was too large or not text, so it is left out' : '',
+    ].filter(Boolean).join('; ');
+    void navigator.clipboard.writeText(command)
+      .then(() => notify(`Copied cURL command${notes ? ` · ${notes}` : ''}`, notes ? 'warn' : 'good'))
+      .catch(() => notify(command, 'muted'));
   };
 
   const toggleNetwork = (): void => {
@@ -181,6 +206,13 @@ export default function LogsSection(): ReactNode {
             onChange={(event) => updatePane(pane.key, { regex: event.target.value })}
             className="min-w-0 flex-1 rounded bg-ink px-2 py-0.5 font-mono text-[10px] text-inktext placeholder:text-muted" />
           <span className="font-mono text-[10px] text-muted">{rows.length}</span>
+          <button type="button" aria-label={`Save ${pane.label} logs`} title="Save these logs to a file"
+            onClick={() => save('logs.export', {
+              ...(pane.sessionId ? { sessionId: pane.sessionId } : {}),
+              ...(pane.level ? { minLevel: pane.level } : {}),
+              ...(pane.regex ? { regex: pane.regex } : {}),
+            })}
+            className="px-1 font-mono text-[10px] uppercase text-muted hover:text-inktext">save</button>
           <button type="button" aria-label={`Close ${pane.label}`} title="Close pane"
             onClick={() => closePane(pane)} className="px-1 font-mono text-xs text-muted hover:text-bad">×</button>
         </div>
@@ -260,9 +292,12 @@ export default function LogsSection(): ReactNode {
                   ? `Inspector ${networkStatus.attached ? 'attached' : 'ready'} · ${networkStatus.targets} target(s)`
                   : networkStatus.reason ?? 'Network inspection is unavailable.'}
               </p>
-              <Btn disabled={!networkStatus.available} onClick={toggleNetwork}>
-                {networkStatus.attached ? 'Detach' : 'Attach'}
-              </Btn>
+              <div className="flex gap-2">
+                <Btn onClick={() => save('network.export')}>Export HAR</Btn>
+                <Btn disabled={!networkStatus.available} onClick={toggleNetwork}>
+                  {networkStatus.attached ? 'Detach' : 'Attach'}
+                </Btn>
+              </div>
             </div>
           )}
           <div className="mt-3 min-h-0 flex-1 overflow-auto">
@@ -309,13 +344,10 @@ export default function LogsSection(): ReactNode {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Btn onClick={() => {
-                    const command = toCurl(detail);
-                    if (!navigator.clipboard?.writeText) { notify(command, 'muted'); return; }
-                    void navigator.clipboard.writeText(command)
-                      .then(() => notify('Copied cURL command', 'good'))
-                      .catch(() => notify(command, 'muted'));
-                  }}>Copy as cURL</Btn>
+                  <Btn onClick={() => copyCurl(detail, false)}>Copy as cURL</Btn>
+                  <Btn tone="warn" disabled={unredacted?.id !== detail.id}
+                    title="Includes tokens, cookies and passwords exactly as the app sent them"
+                    onClick={() => { if (unredacted) copyCurl(unredacted, true); }}>Copy with credentials</Btn>
                   <Btn onClick={() => setSelectedRequest(null)}>Close</Btn>
                 </div>
               </div>

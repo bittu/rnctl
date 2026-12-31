@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
+import { definePlugin, writeExport, z, type PluginContext } from '@rnctl/sdk';
+import { toHar } from './har.js';
 import WebSocket from 'ws';
 
 export interface NetworkEntry {
@@ -15,6 +16,9 @@ export interface NetworkEntry {
   durationMs?: number;
   requestHeaders: Record<string, string>;
   responseHeaders: Record<string, string>;
+  requestBody?: string;
+  /** The request had a body that was too large, binary or cut short, so it cannot be replayed. */
+  requestBodyIncomplete?: boolean;
   errorText?: string;
 }
 
@@ -65,6 +69,7 @@ interface RequestPayload {
   url: string;
   method: string;
   headers?: Record<string, string>;
+  postData?: string;
 }
 
 interface ResponsePayload {
@@ -102,9 +107,23 @@ export function readableBody(body: { body?: string; base64Encoded?: boolean } | 
   }
 }
 
+const MAX_BODY = 256 * 1024;
+
+/** React Native marks a body it cut short, or could not decode, inside the text itself. */
+export function capturedBody(postData: string | undefined): { requestBody?: string; requestBodyIncomplete?: boolean } {
+  if (!postData) return {};
+  const tooLarge = postData.length > MAX_BODY;
+  const notText = postData === '[Preview unavailable]';
+  const cutShort = /\n\.\.\. \[truncated, showing \d+ of \d+ bytes\]$/.test(postData);
+  const incomplete = tooLarge || notText || cutShort;
+  return incomplete ? { requestBodyIncomplete: true } : { requestBody: postData };
+}
+
+const version = '0.4.1';
+
 export default definePlugin({
   name: '@rnctl/plugin-network',
-  version: '0.4.1',
+  version,
   description: 'Zero-SDK network request inspection via Metro CDP',
   async setup(ctx: PluginContext) {
     // shortcut: WebSocket frame inspection is not supported by RN 0.83's Network domain.
@@ -208,6 +227,7 @@ export default definePlugin({
           method: request.method,
           url: request.url,
           requestHeaders: request.headers ?? {},
+          ...capturedBody(request.postData),
           responseHeaders: {},
         };
         pending.set(key, { entry, started: Number(params.timestamp ?? Date.now() / 1000) });
@@ -379,6 +399,17 @@ export default definePlugin({
           .filter((entry) => !method || entry.method === method)
           .slice(-limit),
       }),
+    });
+
+    ctx.registerRpc('network.export', {
+      inputSchema: z.object({}),
+      handler: async () => {
+        if (entries.length === 0) return { saved: false, count: 0, message: 'No requests to save' };
+        const har = JSON.stringify(toHar(entries, version), null, 2);
+        const path = writeExport(process.cwd(), 'network', 'har', har);
+        const noun = entries.length === 1 ? 'request' : 'requests';
+        return { saved: true, count: entries.length, path, message: `Saved ${entries.length} ${noun} to ${path}` };
+      },
     });
 
     ctx.registerRpc('network.clear', {

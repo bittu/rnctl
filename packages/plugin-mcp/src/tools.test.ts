@@ -41,6 +41,8 @@ describe('MCP tool bridge', () => {
     };
     expect(output.entries[0].requestHeaders).toEqual({ Accept: 'application/json' });
     expect(output.entries[0].responseHeaders).toEqual({ 'Content-Type': 'application/json' });
+    // Request bodies can hold passwords, so agents do not get them.
+    expect(redactNetworkResult(JSON.stringify({ entries: [{ requestBody: 'password=x' }] }))).not.toContain('password');
   });
 
   it('returns image content for the screenshot tool', async () => {

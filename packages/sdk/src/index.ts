@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export { z };
+export { redactSecrets, writeExport } from './export-file.js';
 
 export type Platform = 'ios' | 'android';
 export type DeviceState = 'booted' | 'shutdown' | 'unknown';
@@ -14,6 +15,8 @@ export interface DeviceInfo {
   os?: string;
   /** Android emulators only: the AVD name, stable across boots (the adb serial is not). */
   avd?: string;
+  /** iOS only: a default simulator Xcode registered that has never been booted; dashboards hide these. */
+  unused?: boolean;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
