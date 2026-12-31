@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-logs",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Unified native + JS log multiplexing",
   "type": "module",
   "main": "./dist/index.js",

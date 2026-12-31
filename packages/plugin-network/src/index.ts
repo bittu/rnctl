@@ -119,7 +119,7 @@ export function capturedBody(postData: string | undefined): { requestBody?: stri
   return incomplete ? { requestBodyIncomplete: true } : { requestBody: postData };
 }
 
-const version = '0.4.1';
+const version = '0.5.0';
 
 export default definePlugin({
   name: '@rnctl/plugin-network',
