@@ -128,7 +128,7 @@ export function report(cwd: string, checks: DoctorCheck[], version: string, home
   return lines.join('\n').replaceAll(home, '~');
 }
 
-const version = '0.4.1';
+const version = '0.5.0';
 
 export default definePlugin({
   name: '@rnctl/plugin-doctor',

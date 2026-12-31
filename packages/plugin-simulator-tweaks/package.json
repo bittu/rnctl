@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-simulator-tweaks",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Location, appearance, status bar and network tweaks for simulators and emulators",
   "type": "module",
   "main": "./dist/index.js",

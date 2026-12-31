@@ -141,7 +141,7 @@ export function bundleFrames(stack: string): string {
 
 export default definePlugin({
   name: '@rnctl/plugin-perf',
-  version: '0.4.1',
+  version: '0.5.0',
   description: 'Crash collection, symbolication and frame-rate sampling',
   async setup(ctx: PluginContext) {
     // shortcut: native tombstones need adb root and CDP CPU tracing needs an exclusive debugger session.

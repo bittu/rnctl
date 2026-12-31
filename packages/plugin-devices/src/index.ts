@@ -99,7 +99,7 @@ export function newestPhoneImage(imagesDir: string, arch: string = process.arch)
 
 export default definePlugin({
   name: '@rnctl/plugin-devices',
-  version: '0.4.1',
+  version: '0.5.0',
   description: 'Unified iOS simulator and Android emulator lifecycle',
   async teardown() {
     await closeLaunched?.();

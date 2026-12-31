@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/plugin-scaffolder",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "Scaffold publishable rnctl-plugin-* packages",
   "type": "module",
   "main": "./dist/index.js",

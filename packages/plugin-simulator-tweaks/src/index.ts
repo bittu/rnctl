@@ -105,7 +105,7 @@ async function booted(ctx: PluginContext): Promise<Target[]> {
 
 export default definePlugin({
   name: '@rnctl/plugin-simulator-tweaks',
-  version: '0.4.1',
+  version: '0.5.0',
   description: 'Simulator and emulator environment tweaks',
   async teardown() {
     for (const id of [...routes.keys()]) stopRoute(id);

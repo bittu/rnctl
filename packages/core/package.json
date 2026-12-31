@@ -1,6 +1,6 @@
 {
   "name": "@rnctl/core",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "description": "rnctl background daemon, event bus and process supervisor",
   "type": "module",
   "main": "./dist/index.js",
