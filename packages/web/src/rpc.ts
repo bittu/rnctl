@@ -98,6 +98,9 @@ export interface NetworkEntry {
   durationMs?: number;
   requestHeaders: Record<string, string>;
   responseHeaders: Record<string, string>;
+  requestBody?: string;
+  /** The request had a body that was too large, binary or cut short, so it cannot be replayed. */
+  requestBodyIncomplete?: boolean;
   errorText?: string;
 }
 

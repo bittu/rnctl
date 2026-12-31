@@ -16,6 +16,9 @@ export interface NetworkEntry {
   durationMs?: number;
   requestHeaders: Record<string, string>;
   responseHeaders: Record<string, string>;
+  requestBody?: string;
+  /** The request had a body that was too large, binary or cut short, so it cannot be replayed. */
+  requestBodyIncomplete?: boolean;
   errorText?: string;
 }
 
@@ -66,6 +69,7 @@ interface RequestPayload {
   url: string;
   method: string;
   headers?: Record<string, string>;
+  postData?: string;
 }
 
 interface ResponsePayload {
@@ -101,6 +105,16 @@ export function readableBody(body: { body?: string; base64Encoded?: boolean } | 
   } catch {
     return body;
   }
+}
+
+const MAX_BODY = 256 * 1024;
+
+/** React Native marks a body it cut short, or could not decode, inside the text itself. */
+export function capturedBody(postData: string | undefined): { requestBody?: string; requestBodyIncomplete?: boolean } {
+  if (!postData) return {};
+  const incomplete = postData.length > MAX_BODY || postData === '[Preview unavailable]'
+    || /\n\.\.\. \[truncated, showing \d+ of \d+ bytes\]$/.test(postData);
+  return incomplete ? { requestBodyIncomplete: true } : { requestBody: postData };
 }
 
 const version = '0.4.1';
@@ -211,6 +225,7 @@ export default definePlugin({
           method: request.method,
           url: request.url,
           requestHeaders: request.headers ?? {},
+          ...capturedBody(request.postData),
           responseHeaders: {},
         };
         pending.set(key, { entry, started: Number(params.timestamp ?? Date.now() / 1000) });

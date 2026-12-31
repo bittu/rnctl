@@ -23,6 +23,24 @@ describe('toCurl', () => {
     expect(toCurl(entry({ method: 'POST' }))).toBe("curl -X POST 'https://api.example.com/items'");
   });
 
+  it('includes the body, with secret fields blanked', () => {
+    const request = entry({
+      method: 'POST', url: 'https://api.example.com/login?api_key=abc&page=2',
+      requestHeaders: { Authorization: 'Bearer secret', 'Content-Length': '40' },
+      requestBody: '{"user":"sam","password":"hunter2"}',
+    });
+    expect(toCurl(request)).toBe(
+      `curl -X POST 'https://api.example.com/login?api_key=redacted&page=2' --data-raw '{"user":"sam","password":"[redacted]"}'`);
+    expect(toCurl(request, { credentials: true })).toBe(
+      `curl -X POST 'https://api.example.com/login?api_key=abc&page=2' -H 'Authorization: Bearer secret' --data-raw '{"user":"sam","password":"hunter2"}'`);
+  });
+
+  it('leaves out a body it cannot redact unless credentials are wanted', () => {
+    const request = entry({ method: 'POST', requestBody: '<login password="hunter2"/>' });
+    expect(toCurl(request)).not.toContain('hunter2');
+    expect(toCurl(request, { credentials: true })).toContain('hunter2');
+  });
+
   it('drops sensitive headers', () => {
     const command = toCurl(entry({
       requestHeaders: { Authorization: 'Bearer secret', Cookie: 'sid=1', Accept: '*/*' },

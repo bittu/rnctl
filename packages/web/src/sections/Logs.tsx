@@ -50,6 +50,8 @@ export default function LogsSection(): ReactNode {
   const [networkRows, setNetworkRows] = useState<NetworkEntry[]>([]);
   const [networkStatus, setNetworkStatus] = useState<NetworkStatus | null>(null);
   const [selectedRequest, setSelectedRequest] = useState<string | null>(null);
+  /** The selected request before redaction, for "Copy with credentials". */
+  const [unredacted, setUnredacted] = useState<NetworkEntry | null>(null);
   const [body, setBody] = useState<{ requestId: string; text?: string; base64Encoded?: boolean } | null>(null);
 
   useEffect(() => {
@@ -149,9 +151,26 @@ export default function LogsSection(): ReactNode {
   const selectRequest = (row: NetworkEntry): void => {
     setSelectedRequest(row.id);
     setBody(null);
+    setUnredacted(null);
+    // Fetched now, not on click: browsers only allow a clipboard write straight from the click.
+    void client.call<{ entries: NetworkEntry[] }>('network.list', { limit: 500 })
+      .then((result) => setUnredacted(result.entries.find((entry) => entry.id === row.id) ?? null))
+      .catch(() => { /* the button stays disabled */ });
     void client.call<{ available: boolean; body?: string; base64Encoded?: boolean }>('network.body', { requestId: row.requestId })
       .then((result) => setBody({ requestId: row.requestId, text: result.body, base64Encoded: result.base64Encoded }))
       .catch(() => setBody({ requestId: row.requestId }));
+  };
+
+  const copyCurl = (entry: NetworkEntry, credentials: boolean): void => {
+    const command = toCurl(entry, { credentials });
+    if (!navigator.clipboard?.writeText) { notify(command, 'muted'); return; }
+    const notes = [
+      credentials ? 'includes credentials, so do not paste it anywhere public' : '',
+      entry.requestBodyIncomplete ? 'the request body was too large or not text, so it is left out' : '',
+    ].filter(Boolean).join('; ');
+    void navigator.clipboard.writeText(command)
+      .then(() => notify(`Copied cURL command${notes ? ` · ${notes}` : ''}`, notes ? 'warn' : 'good'))
+      .catch(() => notify(command, 'muted'));
   };
 
   const toggleNetwork = (): void => {
@@ -325,13 +344,10 @@ export default function LogsSection(): ReactNode {
                   </p>
                 </div>
                 <div className="flex shrink-0 gap-2">
-                  <Btn onClick={() => {
-                    const command = toCurl(detail);
-                    if (!navigator.clipboard?.writeText) { notify(command, 'muted'); return; }
-                    void navigator.clipboard.writeText(command)
-                      .then(() => notify('Copied cURL command', 'good'))
-                      .catch(() => notify(command, 'muted'));
-                  }}>Copy as cURL</Btn>
+                  <Btn onClick={() => copyCurl(detail, false)}>Copy as cURL</Btn>
+                  <Btn tone="warn" disabled={unredacted?.id !== detail.id}
+                    title="Includes tokens, cookies and passwords exactly as the app sent them"
+                    onClick={() => { if (unredacted) copyCurl(unredacted, true); }}>Copy with credentials</Btn>
                   <Btn onClick={() => setSelectedRequest(null)}>Close</Btn>
                 </div>
               </div>

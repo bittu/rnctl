@@ -93,7 +93,7 @@ The first command that needs it starts one background daemon per project. The te
 | Build & launch (`run-ios` / `run-android`) | ✅ | ✅ |
 | Native logs + JS `console` output | ✅ | ✅ |
 | Native logs filtered to your app (changeable, `*` for all) | ✅ | ✅ |
-| Network capture (HTTP(S), bodies, copy as cURL) | ✅ RN 0.83+ | ✅ RN 0.83+ |
+| Network capture (HTTP(S), bodies, copy as cURL with or without credentials) | ✅ RN 0.83+ | ✅ RN 0.83+ |
 | Storage: AsyncStorage read / write / delete | ✅ | ✅ (debuggable builds) |
 | Storage: generic SQLite | ✅ | ✅ (debuggable builds) |
 | Storage: MMKV read / write / delete | ✅ | ✅ (debuggable builds) |

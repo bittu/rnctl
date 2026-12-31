@@ -5,6 +5,7 @@
 - The web dashboard, CLI commands and MCP server now run on Node 24. Only the terminal dashboard needs Node 26.4+.
 - On an older Node, rnctl explains what to do instead of crashing.
 - `rnctl doctor` prints your environment, ready to paste into a bug report.
+- Copy as cURL now includes the request body, with secrets blanked. "Copy with credentials" copies the request as sent.
 - Save logs to a file, and export network requests as HAR, from both dashboards.
 - The web E2E screen picks from booted devices instead of asking for an ID.
 - A cancelled E2E run shows as cancelled, not as an error.

@@ -106,7 +106,7 @@ export const TOOLS: ToolDefinition[] = [
   },
   {
     name: 'rnctl_network_list',
-    description: 'Recent network requests with sensitive headers redacted',
+    description: 'Recent network requests with sensitive headers redacted and request bodies left out',
     inputSchema: z.object({
       limit: z.number().int().positive().max(200).default(100),
       method: z.string().optional(),
@@ -164,11 +164,12 @@ export const TOOLS: ToolDefinition[] = [
 const MAX_TEXT = 20000;
 const SENSITIVE_HEADERS = /^(authorization|cookie|set-cookie|x-api-key|x-auth-token|proxy-authorization)$/i;
 
-/** Removes credential-bearing headers from a network.list JSON result. */
+/** Removes credential-bearing headers, and request bodies, from a network.list JSON result. */
 export function redactNetworkResult(text: string): string {
   try {
     const parsed = JSON.parse(text) as { entries?: Array<Record<string, unknown>> };
     for (const entry of parsed.entries ?? []) {
+      delete entry.requestBody;
       for (const field of ['requestHeaders', 'responseHeaders']) {
         const headers = entry[field];
         if (!headers || typeof headers !== 'object') continue;
