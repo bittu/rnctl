@@ -114,6 +114,13 @@ export default definePlugin({
     const runs = new Map<string, E2eRun>();
     let runCounter = 0;
 
+    /** Keeps the tail of a run's output, which becomes its summary. */
+    const keepOutput = (event: ProcessOutput): void => {
+      if (!event.id.startsWith('e2e:')) return;
+      const run = runs.get(event.id.slice(4));
+      if (run) run.summary = `${run.summary ?? ''}${event.chunk}`.slice(-4000);
+    };
+
     const offs = [
       ctx.bus.on<ProcessExit>('process:exit', (event) => {
         if (!event.id.startsWith('e2e:')) return;
@@ -128,11 +135,8 @@ export default definePlugin({
         void ctx.bus.emit('e2e:run-finished', run);
       }),
       // Jest, and so Detox, reports failures on stderr.
-      ...(['process:stdout', 'process:stderr'] as const).map((topic) => ctx.bus.on<ProcessOutput>(topic, (event) => {
-        if (!event.id.startsWith('e2e:')) return;
-        const run = runs.get(event.id.slice(4));
-        if (run) run.summary = `${run.summary ?? ''}${event.chunk}`.slice(-4000);
-      })),
+      ctx.bus.on<ProcessOutput>('process:stdout', keepOutput),
+      ctx.bus.on<ProcessOutput>('process:stderr', keepOutput),
     ];
     cleanup = () => { for (const off of offs) off(); };
 

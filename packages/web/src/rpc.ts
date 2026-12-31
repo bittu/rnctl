@@ -12,12 +12,21 @@ export interface Device {
   unused?: boolean;
 }
 
+/** The device's name with a short id, to tell apart two devices that share a name. */
+export function deviceName(devices: Device[], platform: Platform, id: string): string {
+  const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
+  const shortId = id.length > 14 ? id.slice(0, 8) : id;
+  return name && name !== id ? `${name} (${shortId})` : shortId;
+}
+
 /** Names the copy of an app being edited, since the same app id can be installed on several devices. */
 export function deviceLabel(devices: Device[], platform: Platform, id: string): string {
-  const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
-  const short = id.length > 14 ? id.slice(0, 8) : id;
-  const os = platform === 'ios' ? 'iOS' : 'Android';
-  return name && name !== id ? `${os} · ${name} (${short})` : `${os} · ${short}`;
+  return `${platform === 'ios' ? 'iOS' : 'Android'} · ${deviceName(devices, platform, id)}`;
+}
+
+/** Returns the current value when a poll brought nothing new, so React does not re-render. */
+export function keepIfSame<T>(current: T, next: T): T {
+  return JSON.stringify(current) === JSON.stringify(next) ? current : next;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

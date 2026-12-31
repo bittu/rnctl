@@ -112,8 +112,10 @@ const MAX_BODY = 256 * 1024;
 /** React Native marks a body it cut short, or could not decode, inside the text itself. */
 export function capturedBody(postData: string | undefined): { requestBody?: string; requestBodyIncomplete?: boolean } {
   if (!postData) return {};
-  const incomplete = postData.length > MAX_BODY || postData === '[Preview unavailable]'
-    || /\n\.\.\. \[truncated, showing \d+ of \d+ bytes\]$/.test(postData);
+  const tooLarge = postData.length > MAX_BODY;
+  const notText = postData === '[Preview unavailable]';
+  const cutShort = /\n\.\.\. \[truncated, showing \d+ of \d+ bytes\]$/.test(postData);
+  const incomplete = tooLarge || notText || cutShort;
   return incomplete ? { requestBodyIncomplete: true } : { requestBody: postData };
 }
 
@@ -403,8 +405,10 @@ export default definePlugin({
       inputSchema: z.object({}),
       handler: async () => {
         if (entries.length === 0) return { saved: false, count: 0, message: 'No requests to save' };
-        const path = writeExport(process.cwd(), 'network', 'har', JSON.stringify(toHar(entries, version), null, 2));
-        return { saved: true, count: entries.length, path, message: `Saved ${entries.length} request${entries.length === 1 ? '' : 's'} to ${path}` };
+        const har = JSON.stringify(toHar(entries, version), null, 2);
+        const path = writeExport(process.cwd(), 'network', 'har', har);
+        const noun = entries.length === 1 ? 'request' : 'requests';
+        return { saved: true, count: entries.length, path, message: `Saved ${entries.length} ${noun} to ${path}` };
       },
     });
 

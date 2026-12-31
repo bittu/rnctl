@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { deviceLabel, type StorageApp, StorageEntry, StorageSource } from '../rpc';
+import { deviceLabel, deviceName, keepIfSame, type StorageApp, StorageEntry, StorageSource } from '../rpc';
 import { POLL_MS, useDashboard } from '../App';
 import { Btn, Empty, Field, Panel, Pill, inputClass, reasonText } from '../ui';
 
@@ -32,7 +32,7 @@ export default function StorageSection(): ReactNode {
       busyListing = true;
       void client.call<{ apps: StorageApp[] }>('storage.apps')
         .then((result) => {
-          if (live) setApps((current) => JSON.stringify(current) === JSON.stringify(result.apps) ? current : result.apps);
+          if (live) setApps((current) => keepIfSame(current, result.apps));
         })
         .catch((reason: unknown) => {
           if (!live) return;
@@ -179,7 +179,7 @@ export default function StorageSection(): ReactNode {
                   className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${app && appKey(app) === appKey(item) ? 'bg-raised' : 'hover:bg-surface'}`}>
                   <Pill tone={item.platform === 'ios' ? 'accent' : 'good'}>{item.platform}</Pill>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs text-inktext">{item.id}</span>
-                  <span className="shrink-0 text-[11px] text-muted">{deviceLabel(devices, item.platform, item.device).split(' · ')[1]}</span>
+                  <span className="shrink-0 text-[11px] text-muted">{deviceName(devices, item.platform, item.device)}</span>
                 </button>
               ))}
             </div>

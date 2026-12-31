@@ -4,8 +4,7 @@ import {
 import { Logo } from './Logo';
 import {
   WebRpcClient, type Device, type FpsSample, type LogEntry, type NetworkEntry,
-  type ProcessExit, type ProjectInfo,
-} from './rpc';
+  type ProcessExit, type ProjectInfo, keepIfSame } from './rpc';
 import { Icon, TONE_CLASS, reasonText, redactEntry, type Tone } from './ui';
 import DevicesSection from './sections/Devices';
 import LogsSection from './sections/Logs';
@@ -139,24 +138,26 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
     toastTimer.current = setTimeout(() => setToast({ text: 'ready', tone: 'muted' }), 6000);
   }, []);
 
-  const refreshDevices = useCallback(() => {
-    void client.call<{ devices: Device[] }>('devices.list')
-      // Keep the same array when nothing changed, so polling does not re-render the dashboard.
-      .then((result) => setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices))
-      .catch((reason: unknown) => notify(`devices.list: ${reasonText(reason)}`, 'bad'));
-  }, [client, notify]);
+  const loadDevices = useCallback(async (): Promise<void> => {
+    const result = await client.call<{ devices: Device[] }>('devices.list');
+    setDevices((current) => keepIfSame(current, result.devices));
+  }, [client]);
 
+  const refreshDevices = useCallback(() => {
+    void loadDevices().catch((reason: unknown) => notify(`devices.list: ${reasonText(reason)}`, 'bad'));
+  }, [loadDevices, notify]);
+
+  // Devices also boot and shut down outside rnctl, so look again while the page is visible.
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.hidden || listing.current) return;
       listing.current = true;
-      void client.call<{ devices: Device[] }>('devices.list')
-        .then((result) => setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices))
+      void loadDevices()
         .catch(() => { /* the next tick tries again */ })
         .finally(() => { listing.current = false; });
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [client]);
+  }, [loadDevices]);
 
   const refreshProject = useCallback(() => {
     void client.call<ProjectInfo>('project.info')

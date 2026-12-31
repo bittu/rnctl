@@ -60,6 +60,10 @@ interface NetworkStatus { available: boolean; reason?: string; targets: number; 
 interface StorageApp { id: string; platform: Platform; device: string }
 /** The same bundle id can exist on both platforms and on several devices. */
 const appKey = (app: StorageApp): string => `${app.platform}:${app.device}:${app.id}`;
+/** Returns the current value when a poll brought nothing new, so the screen is not redrawn. */
+function keepIfSame<T>(current: T, next: T): T {
+  return JSON.stringify(current) === JSON.stringify(next) ? current : next;
+}
 /** Names the copy of an app being edited, since the same app id can be installed on several devices. */
 function deviceLabel(devices: DeviceInfo[], platform: Platform, id: string): string {
   const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
@@ -1704,7 +1708,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     void client.call<{ apps: StorageApp[] }>('storage.apps', {})
       .then((result) => {
         if (!mounted.current) return;
-        setStorageApps((current) => JSON.stringify(current) === JSON.stringify(result.apps) ? current : result.apps);
+        setStorageApps((current) => keepIfSame(current, result.apps));
         // Something is always highlighted, so Enter works without an arrow press first.
         setStorageApp((current) => current ?? (result.apps[0] ? appKey(result.apps[0]) : null));
       })
@@ -2038,7 +2042,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     listingDevices.current = true;
     void client.call<{ devices: DeviceInfo[] }>('devices.list')
       .then((result) => {
-        if (mounted.current) setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices);
+        if (mounted.current) setDevices((current) => keepIfSame(current, result.devices));
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `devices.list: ${reasonText(reason)}`, tone: 'bad' });

@@ -143,6 +143,9 @@ export function redactHeaders(headers: Record<string, string> | undefined): Arra
 
 const SECRET_FIELD = /token|secret|passw|pwd|auth|signature|session|api[-_]?key|otp/i;
 
+/** `name=value` pairs joined by `&`. */
+const FORM_BODY = /^[^=&\s{<]+=[^&\s]*(&[^=&\s]+=[^&\s]*)*$/;
+
 /** Blanks secret-named fields in a JSON or form body; a body in any other format is left out. */
 export function redactBody(body: string): string | undefined {
   const walk = (value: unknown): unknown => {
@@ -153,7 +156,7 @@ export function redactBody(body: string): string | undefined {
   try {
     return JSON.stringify(walk(JSON.parse(body)));
   } catch { /* not JSON */ }
-  if (!/^[^=&\s{<]+=[^&\s]*(&[^=&\s]+=[^&\s]*)*$/.test(body)) return undefined;
+  if (!FORM_BODY.test(body)) return undefined;
   const form = new URLSearchParams(body);
   for (const key of [...form.keys()]) if (SECRET_FIELD.test(key)) form.set(key, 'redacted');
   return form.toString();

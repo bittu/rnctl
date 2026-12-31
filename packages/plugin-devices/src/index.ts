@@ -11,6 +11,15 @@ interface SimctlDevice {
   dataPath?: string;
 }
 
+/** On a fresh Mac no simulator has been used yet, so offer the newest runtime, not an empty list. */
+function showNewestRuntime(devices: DeviceInfo[]): void {
+  const versions = devices.map((device) => device.os ?? '');
+  versions.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  for (const device of devices) {
+    if ((device.os ?? '') === versions[0]) delete device.unused;
+  }
+}
+
 /** Parses `xcrun simctl list devices -j` output. */
 export function parseSimctl(output: string, exists: (path: string) => boolean = existsSync): DeviceInfo[] {
   const parsed = JSON.parse(output) as { devices?: Record<string, SimctlDevice[]> };
@@ -32,11 +41,7 @@ export function parseSimctl(output: string, exists: (path: string) => boolean = 
       });
     }
   }
-  // On a fresh Mac nothing has been used yet, so offer the newest runtime rather than an empty list.
-  if (devices.length > 0 && devices.every((device) => device.unused)) {
-    const newest = devices.map((device) => device.os ?? '').sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0];
-    for (const device of devices) if ((device.os ?? '') === newest) delete device.unused;
-  }
+  if (devices.every((device) => device.unused)) showNewestRuntime(devices);
   return devices;
 }
 

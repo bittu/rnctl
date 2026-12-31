@@ -1,4 +1,15 @@
-import { definePlugin, redactSecrets, writeExport, shellQuote, z, type LogEntry, type LogLevel, type PluginContext, type ProcessExit, type ProcessOutput } from '@rnctl/sdk';
+import {
+  definePlugin,
+  redactSecrets,
+  shellQuote,
+  writeExport,
+  z,
+  type LogEntry,
+  type LogLevel,
+  type PluginContext,
+  type ProcessExit,
+  type ProcessOutput,
+} from '@rnctl/sdk';
 import { logcatLevel, toolLevel, unifiedLevel } from './parse.js';
 
 export { logcatLevel, toolLevel, unifiedLevel } from './parse.js';
@@ -86,6 +97,12 @@ export default definePlugin({
     });
     ctx.bus.on<{ level: LogLevel; text: string }>('console:message', ({ level, text }) => append('console', text, level));
 
+    /** The log source a pane's session shows; undefined means all of them. */
+    const sourceOf = (sessionId: string | undefined): string | undefined => {
+      const session = sessionId ? sessions.get(sessionId) : undefined;
+      return session && (session.processId ?? session.viewSource ?? session.source);
+    };
+
     ctx.registerRpc('logs.list', {
       inputSchema: z.object({
         level: z.enum(['debug', 'info', 'warn', 'error']).optional(),
@@ -94,8 +111,7 @@ export default definePlugin({
         regex: z.string().optional(),
       }),
       handler: async ({ level, limit, sessionId, regex }) => {
-        const session = sessionId ? sessions.get(sessionId) : undefined;
-        const source = session ? session.processId ?? session.viewSource ?? session.source : undefined;
+        const source = sourceOf(sessionId);
         let pattern: RegExp | undefined;
         if (regex) {
           try { pattern = new RegExp(regex); } catch { /* invalid regex -> no message filter */ }
@@ -118,8 +134,7 @@ export default definePlugin({
         regex: z.string().optional(),
       }),
       handler: async ({ minLevel, sessionId, regex }) => {
-        const session = sessionId ? sessions.get(sessionId) : undefined;
-        const source = session ? session.processId ?? session.viewSource ?? session.source : undefined;
+        const source = sourceOf(sessionId);
         let pattern: RegExp | undefined;
         if (regex) {
           try { pattern = new RegExp(regex, 'i'); } catch { /* invalid regex -> no message filter */ }
@@ -129,7 +144,11 @@ export default definePlugin({
           .filter((entry) => !minLevel || rank[entry.level] >= rank[minLevel])
           .filter((entry) => !source || entry.source === source)
           .filter((entry) => !pattern || pattern.test(entry.message))
-          .map((entry) => `${new Date(entry.timestamp).toISOString()} ${entry.level.toUpperCase().padEnd(5)} ${entry.source} ${redactSecrets(entry.message)}`);
+          .map((entry) => {
+            const time = new Date(entry.timestamp).toISOString();
+            const level = entry.level.toUpperCase().padEnd(5);
+            return `${time} ${level} ${entry.source} ${redactSecrets(entry.message)}`;
+          });
         if (lines.length === 0) return { saved: false, count: 0, message: 'No log lines to save' };
         const path = writeExport(process.cwd(), 'logs', 'log', `${lines.join('\n')}\n`);
         return { saved: true, count: lines.length, path, message: `Saved ${lines.length} log lines to ${path}` };
