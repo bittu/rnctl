@@ -15,7 +15,8 @@ One mission control for React Native. Boot simulators and emulators, run Metro, 
 
 | Requirement | Why |
 | :--- | :--- |
-| **Node.js 26.4+** (repo pins 26.13.1 via `.nvmrc`) | the terminal dashboard uses OpenTUI, which requires Node 26.4+ |
+| **Node.js 24+** | the web dashboard, CLI commands and MCP server |
+| **Node.js 26.4+** for the terminal dashboard (repo pins 26.13.1 via `.nvmrc`) | it uses OpenTUI, which requires Node 26.4+ |
 | **Xcode + iOS Simulators** (macOS only) | iOS device control via `xcrun simctl` |
 | **Android SDK** (`adb`, `emulator`) | Android device control |
 | **A React Native or Expo project** | rnctl detects the project and its `package.json` scripts |
@@ -27,7 +28,8 @@ One mission control for React Native. Boot simulators and emulators, run Metro, 
 ## Install & run
 
 ```sh
-npx @rnctl/cli            # terminal dashboard (also installs `rnctl` and `rnc`)
+npx @rnctl/cli            # terminal dashboard, Node 26.4+ (also installs `rnctl` and `rnc`)
+npx @rnctl/cli web        # web dashboard, Node 24+
 ```
 
 or from a clone:

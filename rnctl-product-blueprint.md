@@ -31,7 +31,7 @@ Unlike monolithic tools, **`rnctl` is 100% plugin-driven**. Every built-in capab
 
 ## 2. Tech Stack
 
-* **Runtime & Language:** Node.js (v26.4+ for the TUI/CLI) / Bun + TypeScript (Strict Mode)
+* **Runtime & Language:** Node.js (v24+; v26.4+ for the TUI) / Bun + TypeScript (Strict Mode)
 * **Monorepo Tooling:** pnpm Workspaces + Turborepo
 * **Background Daemon & IPC:** Fastify + WebSockets (`ws`) + Unix Domain Sockets / Localhost HTTP
 * **Terminal UI (TUI):** OpenTUI (`@opentui/core` + `@opentui/react`) — mouse, scrollboxes and tab/side-menu primitives; fixed viewport; Node >=26.4
@@ -256,7 +256,7 @@ Status as of the 0.3.x real-device validation pass (iOS simulator + Android emul
 - [x] Add a `docs/` troubleshooting page (adb/simctl permission errors, emulator flakiness, Metro port conflicts).
 
 ### 7.2 Runtime & platform
-- [x] Node floor is `>=26.4.0` in every package (OpenTUI needs it). CI and `.nvmrc` pin 26.13.1.
+- [x] Node floor is `>=24.0.0`, and `>=26.4.0` for `@rnctl/tui` (OpenTUI needs it). CI and `.nvmrc` pin 26.13.1; a second CI job tests Node 24.
 - [x] Expo project detection (Metro start uses `expo start` when an `expo` dependency is present).
 
 ### 7.3 Feature gaps (implement or document as unsupported)

@@ -7,7 +7,8 @@ Start with `rnctl stop`, run your command again, and read
 
 | Symptom | Fix |
 | :--- | :--- |
-| Unsupported engine, or the terminal UI does not start | Use Node 26.4 or newer. rnctl is not tested on older lines. |
+| The terminal UI does not start | It needs Node 26.4 or newer. On Node 24, use `rnctl web`. |
+| "Unsupported engine" warnings on Node 24 | Expected: they come from the terminal UI's packages. Everything else works. |
 | `adb` or `emulator` not found | Set `ANDROID_HOME` and add `platform-tools` and `emulator` to `PATH`, then `rnctl stop`. |
 | `simctl` fails | Run `xcode-select -p`; open Xcode once to accept the licence and install a simulator runtime. |
 | Maestro not found | Add it to `PATH`, then `rnctl stop`: the daemon keeps the `PATH` it started with. |

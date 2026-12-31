@@ -19,6 +19,7 @@ import { z, type LogEntry, type Logger, type PluginContext } from '@rnctl/sdk';
 import { Command } from 'commander';
 import { connectExisting, ensureDaemon, stopDaemon } from './daemon.js';
 import { createLogRenderer, parseLevel } from './log-line.js';
+import { terminalUiMessage } from './node-version.js';
 import { startWebServer } from './web-server.js';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
@@ -43,6 +44,12 @@ const logger: Logger = {
 
 /** The terminal UI needs a recent Node; load it only when it is actually shown. */
 async function showDashboard(): Promise<void> {
+  const unavailable = terminalUiMessage(process.versions.node);
+  if (unavailable) {
+    logger.error(unavailable);
+    process.exitCode = 1;
+    return;
+  }
   const client = await ensureDaemon(version);
   const { renderDashboard } = await import('@rnctl/tui');
   await renderDashboard(client);

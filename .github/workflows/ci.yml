@@ -25,3 +25,18 @@ jobs:
       - run: pnpm test
       # Packing and a dry-run publish catch a broken release before a tag does.
       - run: DRY_RUN=1 sh scripts/publish.sh
+
+  # Everything but the terminal dashboard supports Node 24.
+  node24:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test
+      - run: node packages/cli/dist/bin.js --help
