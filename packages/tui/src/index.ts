@@ -110,7 +110,7 @@ interface E2eRun {
   device: string;
   platform: Platform;
   configuration?: string;
-  state: 'running' | 'passed' | 'failed' | 'error';
+  state: 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
   startedAt: number;
   finishedAt?: number;
   exitCode?: number;
@@ -174,7 +174,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
 /** Second footer line: the keys that do something on the current screen. */
 const SCREEN_HINTS: Record<ScreenId, string> = {
   devices: 'Devices: b/p boot · c cold · e erase · n new · z delete · v reverse · f install · a run · y stop · u uninstall · I/A build',
-  logs: 'Logs: 1-5 source · a app · u app default · f regex · Tab tabs · w close · c clear',
+  logs: 'Logs: 1-5 source · a app · u app default · f regex · e export · Tab tabs · w close · c clear',
   metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
   environment: 'Environment: checks refresh when you open this screen',
   broadcast: 'Broadcast: r reload · k shake · d link · t dark',
@@ -1143,9 +1143,9 @@ function E2eScreen({ frameworks, framework, flows, searchedDirs, devices, flowId
     t(cut(entry.id, Math.max(8, width - 24)), { fg: C.muted, dim: true, shrink: true, truncate: true }),
   );
   const runTone = (state: E2eRun['state']): Tone =>
-    state === 'passed' ? 'good' : state === 'running' ? 'accent' : 'bad';
+    state === 'passed' ? 'good' : state === 'running' ? 'accent' : state === 'cancelled' ? 'muted' : 'bad';
   const runGlyph = (state: E2eRun['state']): string =>
-    state === 'passed' ? '✓' : state === 'running' ? '◐' : state === 'failed' ? '✗' : '!';
+    state === 'passed' ? '✓' : state === 'running' ? '◐' : state === 'failed' ? '✗' : state === 'cancelled' ? '⊘' : '!';
   const runRow = (run: E2eRun): ReactNode => createElement(
     'box',
     {
@@ -1935,6 +1935,22 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
       });
   };
 
+  const exportLogs = (): void => {
+    const network = activeSessionId === NETWORK_SESSION_ID;
+    const method = network ? 'network.export' : 'logs.export';
+    const params = network ? {} : {
+      ...(activeSessionId ? { sessionId: activeSessionId } : {}),
+      ...(logFilter ? { regex: logFilter } : {}),
+    };
+    void client.call<{ saved: boolean; message: string }>(method, params)
+      .then((result) => {
+        if (mounted.current) setNotice({ text: result.message, tone: result.saved ? 'good' : 'muted' });
+      })
+      .catch((reason: unknown) => {
+        if (mounted.current) setNotice({ text: `${method}: ${reasonText(reason)}`, tone: 'bad' });
+      });
+  };
+
   const clearLogs = (): void => {
     if (activeSessionId === NETWORK_SESSION_ID) {
       void client.call<{ cleared: boolean }>('network.clear', {})
@@ -2482,6 +2498,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     if (active === 'logs' && name === 'f') { key.preventDefault(); startPrompt('logFilter'); setPromptValue(logFilter); return; }
     if (active === 'logs' && name === 'a') { key.preventDefault(); editApp(); return; }
     if (active === 'logs' && name === 'u') { key.preventDefault(); filterByApp(); return; }
+    if (active === 'logs' && name === 'e') { key.preventDefault(); exportLogs(); return; }
     if (/^[0-9]$/.test(name)) {
       key.preventDefault();
       setActive(SCREENS.find((screen) => screen.key === name)!.id);

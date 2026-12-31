@@ -134,6 +134,11 @@ export function readSimulatorCrashes(directory: string, limit: number, app?: str
 
 let timer: ReturnType<typeof setInterval> | undefined;
 
+/** metro-symbolicate matches bundle file names, so the dev server address in front of one is removed. */
+export function bundleFrames(stack: string): string {
+  return stack.replace(/https?:\/\/[^\s()]*?\/([^\s()/?]+\.bundle)[^\s():]*(?=:\d+:\d+)/g, '$1');
+}
+
 export default definePlugin({
   name: '@rnctl/plugin-perf',
   version: '0.4.1',
@@ -190,7 +195,7 @@ export default definePlugin({
         if (!script) return { available: false, reason: 'metro-symbolicate is not installed in this project' };
         try {
           // Arguments are passed directly, never through a shell.
-          const result = await ctx.processes.exec(process.execPath, [script, sourcemap], { input: stack });
+          const result = await ctx.processes.exec(process.execPath, [script, sourcemap], { input: bundleFrames(stack) });
           if (result.exitCode !== 0) {
             return { available: false, reason: result.stderr.trim() || `exit ${result.exitCode}` };
           }

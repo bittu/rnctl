@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { definePlugin, z, type PluginContext } from '@rnctl/sdk';
+import { definePlugin, writeExport, z, type PluginContext } from '@rnctl/sdk';
+import { toHar } from './har.js';
 import WebSocket from 'ws';
 
 export interface NetworkEntry {
@@ -102,9 +103,11 @@ export function readableBody(body: { body?: string; base64Encoded?: boolean } | 
   }
 }
 
+const version = '0.4.1';
+
 export default definePlugin({
   name: '@rnctl/plugin-network',
-  version: '0.4.1',
+  version,
   description: 'Zero-SDK network request inspection via Metro CDP',
   async setup(ctx: PluginContext) {
     // shortcut: WebSocket frame inspection is not supported by RN 0.83's Network domain.
@@ -379,6 +382,15 @@ export default definePlugin({
           .filter((entry) => !method || entry.method === method)
           .slice(-limit),
       }),
+    });
+
+    ctx.registerRpc('network.export', {
+      inputSchema: z.object({}),
+      handler: async () => {
+        if (entries.length === 0) return { saved: false, count: 0, message: 'No requests to save' };
+        const path = writeExport(process.cwd(), 'network', 'har', JSON.stringify(toHar(entries, version), null, 2));
+        return { saved: true, count: entries.length, path, message: `Saved ${entries.length} request${entries.length === 1 ? '' : 's'} to ${path}` };
+      },
     });
 
     ctx.registerRpc('network.clear', {

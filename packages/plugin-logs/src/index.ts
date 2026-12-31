@@ -1,13 +1,4 @@
-import {
-  definePlugin,
-  shellQuote,
-  z,
-  type LogEntry,
-  type LogLevel,
-  type PluginContext,
-  type ProcessExit,
-  type ProcessOutput,
-} from '@rnctl/sdk';
+import { definePlugin, redactSecrets, writeExport, shellQuote, z, type LogEntry, type LogLevel, type PluginContext, type ProcessExit, type ProcessOutput } from '@rnctl/sdk';
 import { logcatLevel, toolLevel, unifiedLevel } from './parse.js';
 
 export { logcatLevel, toolLevel, unifiedLevel } from './parse.js';
@@ -116,6 +107,32 @@ export default definePlugin({
             .filter((entry) => !pattern || pattern.test(entry.message))
             .slice(-limit),
         };
+      },
+    });
+
+    ctx.registerRpc('logs.export', {
+      inputSchema: z.object({
+        /** Keep this level and anything more severe. */
+        minLevel: z.enum(['debug', 'info', 'warn', 'error']).optional(),
+        sessionId: z.string().optional(),
+        regex: z.string().optional(),
+      }),
+      handler: async ({ minLevel, sessionId, regex }) => {
+        const session = sessionId ? sessions.get(sessionId) : undefined;
+        const source = session ? session.processId ?? session.viewSource ?? session.source : undefined;
+        let pattern: RegExp | undefined;
+        if (regex) {
+          try { pattern = new RegExp(regex, 'i'); } catch { /* invalid regex -> no message filter */ }
+        }
+        const rank = { debug: 0, info: 1, warn: 2, error: 3 };
+        const lines = entries
+          .filter((entry) => !minLevel || rank[entry.level] >= rank[minLevel])
+          .filter((entry) => !source || entry.source === source)
+          .filter((entry) => !pattern || pattern.test(entry.message))
+          .map((entry) => `${new Date(entry.timestamp).toISOString()} ${entry.level.toUpperCase().padEnd(5)} ${entry.source} ${redactSecrets(entry.message)}`);
+        if (lines.length === 0) return { saved: false, count: 0, message: 'No log lines to save' };
+        const path = writeExport(process.cwd(), 'logs', 'log', `${lines.join('\n')}\n`);
+        return { saved: true, count: lines.length, path, message: `Saved ${lines.length} log lines to ${path}` };
       },
     });
 

@@ -4,6 +4,12 @@
 
 - The web dashboard, CLI commands and MCP server now run on Node 24. Only the terminal dashboard needs Node 26.4+.
 - On an older Node, rnctl explains what to do instead of crashing.
+- `rnctl doctor` prints your environment, ready to paste into a bug report.
+- Save logs to a file, and export network requests as HAR, from both dashboards.
+- The web E2E screen picks from booted devices instead of asking for an ID.
+- A cancelled E2E run shows as cancelled, not as an error.
+- Fixed: a failed Detox run showed no reason.
+- Fixed: symbolicating a stack with dev server URLs left a stray `http:` before file paths.
 
 ## 0.4.1 — 2026-12-30
 

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PluginContext, RpcMethod } from '@rnctl/sdk';
 import { describe, expect, it, vi } from 'vitest';
-import plugin, { parseGfxInfo, parseLogcatCrashes, readSimulatorCrashes } from './index.js';
+import plugin, { bundleFrames, parseGfxInfo, parseLogcatCrashes, readSimulatorCrashes } from './index.js';
 
 describe('perf parsers', () => {
   it('splits logcat crash blocks and finds Hermes frames', () => {
@@ -107,5 +107,14 @@ describe('simulator crash reports', () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('bundleFrames', () => {
+  it('strips the dev server from stack frames', () => {
+    expect(bundleFrames('at App (http://localhost:8081/index.bundle?platform=android&dev=true:12:5)'))
+      .toBe('at App (index.bundle:12:5)');
+    expect(bundleFrames('at f (http://10.0.2.2:8081/index.bundle//&platform=ios:3:4)')).toBe('at f (index.bundle:3:4)');
+    expect(bundleFrames('at g (index.android.bundle:1:2)')).toBe('at g (index.android.bundle:1:2)');
   });
 });

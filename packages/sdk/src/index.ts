@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 export { z };
+export { redactSecrets, writeExport } from './export-file.js';
 
 export type Platform = 'ios' | 'android';
 export type DeviceState = 'booted' | 'shutdown' | 'unknown';

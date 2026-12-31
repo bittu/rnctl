@@ -18,7 +18,7 @@ export interface E2eRun {
   device: string;
   platform: 'ios' | 'android';
   configuration?: string;
-  state: 'running' | 'passed' | 'failed' | 'error';
+  state: 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
   startedAt: number;
   finishedAt?: number;
   exitCode?: number;
@@ -78,7 +78,7 @@ export function maestroRunnerArgs(flow: string, platform: 'ios' | 'android', dev
 export function detoxArgs(flow: string, configuration: string, artifactsDir: string): string[] {
   return [
     '--no-install', 'detox', 'test',
-    '-C', 'e2e/config.json', '-c', configuration,
+    '-C', './e2e/config.json', '-c', configuration,
     '--no-color', '--take-screenshots', 'failing',
     '--artifacts-location', `${artifactsDir}/`,
     flow,
@@ -127,11 +127,12 @@ export default definePlugin({
         run.summary = run.summary && headline(run.summary);
         void ctx.bus.emit('e2e:run-finished', run);
       }),
-      ctx.bus.on<ProcessOutput>('process:stdout', (event) => {
+      // Jest, and so Detox, reports failures on stderr.
+      ...(['process:stdout', 'process:stderr'] as const).map((topic) => ctx.bus.on<ProcessOutput>(topic, (event) => {
         if (!event.id.startsWith('e2e:')) return;
         const run = runs.get(event.id.slice(4));
-        if (run) run.summary = `${run.summary ?? ''}${event.chunk}`.slice(-2000);
-      }),
+        if (run) run.summary = `${run.summary ?? ''}${event.chunk}`.slice(-4000);
+      })),
     ];
     cleanup = () => { for (const off of offs) off(); };
 
@@ -246,9 +247,14 @@ export default definePlugin({
     ctx.registerRpc('e2e.cancel', {
       inputSchema: z.object({ runId: z.string() }),
       handler: async ({ runId }) => {
-        await ctx.processes.stop(`e2e:${runId}`);
         const run = runs.get(runId);
-        if (run) run.state = 'error';
+        if (run?.state !== 'running') return { cancelled: false };
+        // Marked before stopping, so the runner's exit is not reported as a failure.
+        run.state = 'cancelled';
+        await ctx.processes.stop(`e2e:${runId}`);
+        run.finishedAt = Date.now();
+        run.summary = undefined;
+        void ctx.bus.emit('e2e:run-finished', run);
         return { cancelled: true };
       },
     });

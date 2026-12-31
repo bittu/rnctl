@@ -104,6 +104,12 @@ export default function LogsSection(): ReactNode {
       .catch((reason: unknown) => notify(`logs.attach: ${reasonText(reason)}`, 'bad'));
   };
 
+  const save = (method: 'logs.export' | 'network.export', params: unknown = {}): void => {
+    void client.call<{ saved: boolean; message: string }>(method, params)
+      .then((result) => notify(result.message, result.saved ? 'good' : 'warn'))
+      .catch((reason: unknown) => notify(`${method}: ${reasonText(reason)}`, 'bad'));
+  };
+
   const openSource = (source: LogSource): void => {
     if (source.id === 'network') {
       setView('network');
@@ -181,6 +187,13 @@ export default function LogsSection(): ReactNode {
             onChange={(event) => updatePane(pane.key, { regex: event.target.value })}
             className="min-w-0 flex-1 rounded bg-ink px-2 py-0.5 font-mono text-[10px] text-inktext placeholder:text-muted" />
           <span className="font-mono text-[10px] text-muted">{rows.length}</span>
+          <button type="button" aria-label={`Save ${pane.label} logs`} title="Save these logs to a file"
+            onClick={() => save('logs.export', {
+              ...(pane.sessionId ? { sessionId: pane.sessionId } : {}),
+              ...(pane.level ? { minLevel: pane.level } : {}),
+              ...(pane.regex ? { regex: pane.regex } : {}),
+            })}
+            className="px-1 font-mono text-[10px] uppercase text-muted hover:text-inktext">save</button>
           <button type="button" aria-label={`Close ${pane.label}`} title="Close pane"
             onClick={() => closePane(pane)} className="px-1 font-mono text-xs text-muted hover:text-bad">×</button>
         </div>
@@ -260,9 +273,12 @@ export default function LogsSection(): ReactNode {
                   ? `Inspector ${networkStatus.attached ? 'attached' : 'ready'} · ${networkStatus.targets} target(s)`
                   : networkStatus.reason ?? 'Network inspection is unavailable.'}
               </p>
-              <Btn disabled={!networkStatus.available} onClick={toggleNetwork}>
-                {networkStatus.attached ? 'Detach' : 'Attach'}
-              </Btn>
+              <div className="flex gap-2">
+                <Btn onClick={() => save('network.export')}>Export HAR</Btn>
+                <Btn disabled={!networkStatus.available} onClick={toggleNetwork}>
+                  {networkStatus.attached ? 'Detach' : 'Attach'}
+                </Btn>
+              </div>
             </div>
           )}
           <div className="mt-3 min-h-0 flex-1 overflow-auto">

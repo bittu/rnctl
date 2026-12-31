@@ -5,7 +5,7 @@ import { artifactUrl } from '../rpc';
 import { Btn, Empty, Field, KV, Panel, Pill, cut, inputClass, reasonText, type Tone } from '../ui';
 
 const stateTone = (state: E2eRun['state']): Tone =>
-  state === 'passed' ? 'good' : state === 'running' ? 'accent' : 'bad';
+  state === 'passed' ? 'good' : state === 'running' ? 'accent' : state === 'cancelled' ? 'muted' : 'bad';
 
 export default function E2ESection(): ReactNode {
   const { client, devices, notify } = useDashboard();
@@ -13,8 +13,7 @@ export default function E2ESection(): ReactNode {
   const [selectedFramework, setSelectedFramework] = useState<FrameworkId | null>(null);
   const [flows, setFlows] = useState<E2eFlow[]>([]);
   const [selectedFlow, setSelectedFlow] = useState('');
-  const [device, setDevice] = useState('');
-  const [platform, setPlatform] = useState<Platform>('android');
+  const [deviceId, setDeviceId] = useState('');
   const [configuration, setConfiguration] = useState('ios.sim.debug');
   const [runs, setRuns] = useState<E2eRun[]>([]);
   const [details, setDetails] = useState<E2eRun | null>(null);
@@ -67,17 +66,19 @@ export default function E2ESection(): ReactNode {
 
   const activeFramework = frameworks?.find((item) => item.id === selectedFramework);
   const booted = devices.filter((item) => item.state === 'booted');
+  // Follows the choice while that device is running, and falls back to one that is.
+  const device = booted.find((item) => item.id === deviceId) ?? booted[0];
 
   const startRun = async (): Promise<void> => {
-    if (!selectedFramework || !selectedFlow || !device.trim()) return;
+    if (!selectedFramework || !selectedFlow || !device) return;
     setBusy(true);
     setError(null);
     try {
       const result = await client.call<{ runId: string; started: boolean; reason?: string }>('e2e.run', {
         framework: selectedFramework,
         flow: selectedFlow,
-        device: device.trim(),
-        platform,
+        device: device.id,
+        platform: device.platform,
         configuration: configuration.trim() || 'ios.sim.debug',
       });
       if (!result.started) {
@@ -164,25 +165,17 @@ export default function E2ESection(): ReactNode {
               <input className={inputClass} value={selectedFlow} onChange={(event) => setSelectedFlow(event.target.value)}
                 placeholder="e2e/login.yaml" />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Device">
-                <input className={inputClass} list="e2e-device-ids" value={device} onChange={(event) => setDevice(event.target.value)}
-                  placeholder="simulator id / serial" />
-                <datalist id="e2e-device-ids">
-                  {booted.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </datalist>
-              </Field>
-              <Field label="Platform">
-                <select className={inputClass} value={platform} onChange={(event) => setPlatform(event.target.value as Platform)}>
-                  <option value="android">android</option>
-                  <option value="ios">ios</option>
-                </select>
-              </Field>
-            </div>
+            <Field label="Device" hint={device ? device.platform : 'Boot a device on the Devices screen'}>
+              <select className={inputClass} value={device?.id ?? ''} disabled={booted.length === 0}
+                onChange={(event) => setDeviceId(event.target.value)}>
+                {booted.length === 0 && <option value="">no booted device</option>}
+                {booted.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.platform}</option>)}
+              </select>
+            </Field>
             <Field label="Detox configuration">
               <input className={inputClass} value={configuration} onChange={(event) => setConfiguration(event.target.value)} />
             </Field>
-            <Btn solid tone="accent" disabled={busy || !activeFramework?.available || !selectedFlow.trim() || !device.trim()}
+            <Btn solid tone="accent" disabled={busy || !activeFramework?.available || !selectedFlow.trim() || !device}
               onClick={() => void startRun()}>
               Run flow
             </Btn>

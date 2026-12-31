@@ -58,6 +58,7 @@ rnctl web                 # browser dashboard
 rnctl stop                # stop the background daemon and everything it started
 rnctl up                  # start Metro + dashboard
 rnctl devices             # list simulators / emulators
+rnctl doctor              # print your environment, to paste into a bug report
 rnctl metro start|stop    # control Metro
 rnctl logs --level warn --regex 'error'   # live log tail with filters
 rnctl nuke --dry-run      # preview cache cleanup; --yes to actually clean
@@ -102,8 +103,8 @@ The first command that needs it starts one background daemon per project. The te
 | Tweaks | location and GPS routes, appearance, status bar (airplane mode is status bar only) | location and GPS routes, appearance, network, battery, airplane |
 | Mock push | ✅ (the app must have notification permission) | Not yet |
 | Broadcast: reload, shake / dev menu, deep link, dark mode | ✅ | ✅ |
-| E2E: Maestro | ✅ | ✅ (see note below) |
-| E2E: maestro-runner | ✅ | Experimental (see note below) |
+| E2E: Maestro | ✅ | ✅ |
+| E2E: maestro-runner | ✅ | ✅ |
 | E2E: Detox | Experimental | Experimental |
 
 Verified on an iPhone 18 Pro simulator (iOS 27) and a Pixel 9 emulator (Android 15) with a bare React Native 0.89 app and an Expo SDK 58 app. GPS route playback on Android is covered by tests only. Physical devices, Linux hosts and Windows are not verified.
@@ -118,7 +119,11 @@ Verified on an iPhone 18 Pro simulator (iOS 27) and a Pixel 9 emulator (Android 
 
 Place Maestro-style YAML flows in `.maestro/`, `flows/` or `e2e/`. rnctl discovers them and runs them against a booted device, reporting pass/fail and screenshots. `maestro-runner` (single-binary, no JVM) is recommended; it is what rnctl looks for alongside official Maestro and Detox.
 
-> **Android notes:** maestro-runner 1.1.31 on an Android 15 emulator failed to find an element that `uiautomator` could see; prefer official Maestro there. A debug build also loads its JS bundle from Metro at launch, which can take minutes on an emulator, so wait with `extendedWaitUntil` or test a release build.
+> **Android notes:** a debug build loads its JS bundle from Metro at launch, which can take minutes on an emulator, so wait with `extendedWaitUntil` or test a release build. Content drawn underneath the status bar may be reported as not visible.
+
+## Sharing logs and requests
+
+**save** on a log pane or **Export HAR** in the network view (`e` in the terminal dashboard) writes a file to `.rnctl/exports/` in your project. Authorization and cookie headers, secret-looking query parameters and bearer tokens are redacted, and the HAR has no bodies. Redaction cannot catch every secret, so read a file before sharing it.
 
 ## Troubleshooting
 
@@ -137,7 +142,7 @@ More in [docs/troubleshooting.md](./docs/troubleshooting.md).
 - SecureStore and Keychain storage
 - Frame-rate and jank sampling on iOS
 - Mock push on Android (needs root or FCM)
-- Detox, and maestro-runner on Android, are experimental
+- Detox is experimental: Detox 20.51 itself does not yet work with React Native 0.89 ([wix/Detox#5004](https://github.com/wix/Detox/issues/5004))
 
 Encrypted MMKV stores work once you supply the app's encryption key in the storage explorer. See the [product blueprint](./rnctl-product-blueprint.md) §7 for the full production-readiness list.
 

@@ -198,7 +198,7 @@ export interface E2eRun {
   device: string;
   platform: Platform;
   configuration?: string;
-  state: 'running' | 'passed' | 'failed' | 'error';
+  state: 'running' | 'passed' | 'failed' | 'error' | 'cancelled';
   startedAt: number;
   finishedAt?: number;
   exitCode?: number;
