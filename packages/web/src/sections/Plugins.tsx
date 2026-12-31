@@ -11,7 +11,7 @@ interface PluginPanel {
 interface Data { rows?: Array<{ label: string; value: string }>; text?: string }
 
 function PluginCard({ panel }: { panel: PluginPanel }): ReactNode {
-  const { client, notify } = useDashboard();
+  const { client, notify, refreshTick } = useDashboard();
   const [data, setData] = useState<Data | null>(null);
 
   const load = useCallback((): void => {
@@ -19,7 +19,7 @@ function PluginCard({ panel }: { panel: PluginPanel }): ReactNode {
       .then(setData)
       .catch((reason: unknown) => setData({ text: reasonText(reason) }));
   }, [client, panel.method]);
-  useEffect(load, [load]);
+  useEffect(load, [load, refreshTick]);
 
   const run = (action: NonNullable<PluginPanel['actions']>[number]): void => {
     void client.call<{ message?: string }>(action.method, action.params ?? {})

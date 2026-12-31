@@ -15,6 +15,8 @@ export interface DeviceInfo {
   os?: string;
   /** Android emulators only: the AVD name, stable across boots (the adb serial is not). */
   avd?: string;
+  /** iOS only: a default simulator Xcode registered that has never been booted; dashboards hide these. */
+  unused?: boolean;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

@@ -8,7 +8,7 @@ const stateTone = (state: E2eRun['state']): Tone =>
   state === 'passed' ? 'good' : state === 'running' ? 'accent' : state === 'cancelled' ? 'muted' : 'bad';
 
 export default function E2ESection(): ReactNode {
-  const { client, devices, notify } = useDashboard();
+  const { client, devices, notify, refreshTick } = useDashboard();
   const [frameworks, setFrameworks] = useState<FrameworkInfo[] | null>(null);
   const [selectedFramework, setSelectedFramework] = useState<FrameworkId | null>(null);
   const [flows, setFlows] = useState<E2eFlow[]>([]);
@@ -47,7 +47,7 @@ export default function E2ESection(): ReactNode {
       }),
     ];
     return () => { live = false; for (const off of offs) off(); };
-  }, [client, loadRuns, notify]);
+  }, [client, loadRuns, notify, refreshTick]);
 
   useEffect(() => {
     if (!selectedFramework) return;
@@ -62,7 +62,7 @@ export default function E2ESection(): ReactNode {
       })
       .catch((reason: unknown) => notify(`e2e.flows: ${reasonText(reason)}`, 'bad'));
     return () => { live = false; };
-  }, [client, notify, selectedFramework]);
+  }, [client, notify, selectedFramework, refreshTick]);
 
   const activeFramework = frameworks?.find((item) => item.id === selectedFramework);
   const booted = devices.filter((item) => item.state === 'booted');

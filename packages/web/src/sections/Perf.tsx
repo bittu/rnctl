@@ -4,7 +4,7 @@ import { useDashboard } from '../App';
 import { Btn, Empty, Field, Panel, Pill, clock, inputClass, reasonText } from '../ui';
 
 export default function PerfSection(): ReactNode {
-  const { client, notify, fpsSamples } = useDashboard();
+  const { client, notify, fpsSamples, refreshTick } = useDashboard();
   const [crashes, setCrashes] = useState<PerfCrash[] | null>(null);
   const [selectedCrash, setSelectedCrash] = useState<string | null>(null);
   const [initialSamples, setInitialSamples] = useState<FpsSample[]>([]);
@@ -48,10 +48,14 @@ export default function PerfSection(): ReactNode {
         setCrashes([]);
         notify(`perf.crashes: ${reasonText(reason)}`, 'bad');
       });
+    return () => { settled = true; clearTimeout(timer); };
+  }, [client, notify, refreshTick]);
+
+  useEffect(() => {
     void client.call<{ samples: FpsSample[] }>('perf.fpsSamples', { limit: 200 })
       .then((result) => setInitialSamples(result.samples))
       .catch((reason: unknown) => notify(`perf.fpsSamples: ${reasonText(reason)}`, 'bad'));
-    return () => { clearTimeout(timer); void client.call('perf.fpsStop').catch(() => { /* best effort */ }); };
+    return () => { void client.call('perf.fpsStop').catch(() => { /* best effort */ }); };
   }, [client, notify]);
 
   const samples = useMemo(() => {

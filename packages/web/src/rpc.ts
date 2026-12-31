@@ -9,6 +9,15 @@ export interface Device {
   platform: Platform;
   state: DeviceState;
   os?: string;
+  unused?: boolean;
+}
+
+/** Names the copy of an app being edited, since the same app id can be installed on several devices. */
+export function deviceLabel(devices: Device[], platform: Platform, id: string): string {
+  const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
+  const short = id.length > 14 ? id.slice(0, 8) : id;
+  const os = platform === 'ios' ? 'iOS' : 'Android';
+  return name && name !== id ? `${os} · ${name} (${short})` : `${os} · ${short}`;
 }
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';

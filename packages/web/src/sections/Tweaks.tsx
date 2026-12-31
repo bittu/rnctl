@@ -32,7 +32,7 @@ interface Activity {
 }
 
 export default function TweaksSection(): ReactNode {
-  const { client, notify } = useDashboard();
+  const { client, notify, refreshTick } = useDashboard();
   const [devices, setDevices] = useState<TweakDevice[] | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [lat, setLat] = useState('37.7749');
@@ -54,7 +54,7 @@ export default function TweaksSection(): ReactNode {
       .catch((reason: unknown) => notify(`tweaks.devices: ${reasonText(reason)}`, 'bad'));
   }, [client, notify]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh, refreshTick]);
 
   useEffect(() => {
     const record = (text: string, tone: Tone): void => {

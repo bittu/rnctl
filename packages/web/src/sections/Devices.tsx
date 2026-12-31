@@ -7,7 +7,7 @@ import { Btn, Empty, Field, KV, Pill, Panel, TONE_CLASS, cut, inputClass, reason
 interface Result { ok: boolean; message: string }
 
 export default function DevicesSection(): ReactNode {
-  const { client, devices, deviceFilter, setDeviceFilter, refreshDevices, notify, metro, recordings } = useDashboard();
+  const { client, devices, showUnused, setShowUnused, deviceFilter, setDeviceFilter, refreshDevices, notify, metro, recordings } = useDashboard();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [path, setPath] = useState('');
   const [app, setApp] = useState('');
@@ -25,7 +25,9 @@ export default function DevicesSection(): ReactNode {
   const [createType, setCreateType] = useState('');
   const [createRuntime, setCreateRuntime] = useState('');
 
-  const visible = devices.filter((device) => deviceFilter === 'all' || device.platform === deviceFilter);
+  const inPlatform = devices.filter((device) => deviceFilter === 'all' || device.platform === deviceFilter);
+  const unusedCount = inPlatform.filter((device) => device.unused).length;
+  const visible = showUnused ? inPlatform : inPlatform.filter((device) => !device.unused);
   const groups: Array<{ platform: Platform; devices: Device[] }> = (['ios', 'android'] as const).map((platform) => ({
     platform,
     devices: visible.filter((device) => device.platform === platform)
@@ -142,6 +144,12 @@ export default function DevicesSection(): ReactNode {
               </div>
             </div>
           ))}
+          {unusedCount > 0 && (
+            <button type="button" onClick={() => setShowUnused(!showUnused)}
+              className="font-mono text-xs text-muted hover:text-inktext">
+              {showUnused ? 'Hide unused simulators' : `Show ${unusedCount} unused simulators`}
+            </button>
+          )}
         </div>
 
         <aside className="w-full shrink-0 border-line lg:w-80 lg:border-l lg:pl-5">

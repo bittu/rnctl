@@ -27,6 +27,18 @@ describe('device parsers', () => {
     ]);
   });
 
+  it('marks default simulators that have no folder as unused', () => {
+    const json = JSON.stringify({ devices: {
+      'com.apple.CoreSimulator.SimRuntime.iOS-18-0': [
+        { name: 'Used', udid: 'A', state: 'Shutdown', dataPath: '/sims/A/data' },
+        { name: 'Default', udid: 'B', state: 'Shutdown', dataPath: '/sims/B/data' },
+      ],
+    } });
+    expect(parseSimctl(json, (path) => path === '/sims/A').map((device) => device.unused)).toEqual([undefined, true]);
+    // With nothing used at all, the newest runtime stays visible.
+    expect(parseSimctl(json, () => false).map((device) => device.unused)).toEqual([undefined, undefined]);
+  });
+
   it('lists a running emulator once, under its AVD name', async () => {
     const { ctx, rpcs, exec } = setupActions();
     exec.mockImplementation(async (_command: string, args?: string[]) => {

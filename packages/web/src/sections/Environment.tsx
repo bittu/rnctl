@@ -4,7 +4,7 @@ import { useDashboard } from '../App';
 import { Btn, Empty, Panel, Pill, formatBytes, inputClass, reasonText } from '../ui';
 
 export default function EnvironmentSection(): ReactNode {
-  const { client, notify } = useDashboard();
+  const { client, notify, refreshTick } = useDashboard();
   const [checks, setChecks] = useState<DoctorCheck[] | null>(null);
   const [healthy, setHealthy] = useState(false);
   const [targets, setTargets] = useState<NukeTarget[] | null>(null);
@@ -21,7 +21,7 @@ export default function EnvironmentSection(): ReactNode {
     void client.call<{ targets: NukeTarget[] }>('nuke.targets')
       .then((outcome) => setTargets(outcome.targets))
       .catch((reason: unknown) => notify(`nuke.targets: ${reasonText(reason)}`, 'bad'));
-  }, [client, notify]);
+  }, [client, notify, refreshTick]);
 
   const toggle = (id: string): void => {
     setSelected((current) => {

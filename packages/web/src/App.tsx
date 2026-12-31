@@ -23,6 +23,8 @@ export type DeviceFilter = 'all' | 'ios' | 'android';
 type MetroState = { status: 'unknown' | 'running' | 'stopped'; pid?: number };
 
 const MAX_LIVE = 200;
+/** How often an open dashboard looks for devices booted or shut down outside rnctl. */
+export const POLL_MS = 5000;
 const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
   { id: 'devices', label: 'Devices', key: '1' },
   { id: 'logs', label: 'Logs', key: '2' },
@@ -41,6 +43,12 @@ interface DashboardContextValue {
   notify: (text: string, tone?: Tone) => void;
   devices: Device[];
   refreshDevices: () => void;
+  showUnused: boolean;
+  setShowUnused: (show: boolean) => void;
+  /** The screen on view, so a section only polls while it is visible. */
+  active: ScreenId;
+  /** Bumped by the Refresh button; sections reload their data when it changes. */
+  refreshTick: number;
   deviceFilter: DeviceFilter;
   setDeviceFilter: (filter: DeviceFilter) => void;
   project: ProjectInfo | null;
@@ -109,6 +117,9 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
 
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceFilter, setDeviceFilter] = useState<DeviceFilter>('all');
+  const [showUnused, setShowUnused] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const listing = useRef(false);
   const [project, setProject] = useState<ProjectInfo | null>(null);
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [networkEntries, setNetworkEntries] = useState<NetworkEntry[]>([]);
@@ -130,9 +141,22 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
 
   const refreshDevices = useCallback(() => {
     void client.call<{ devices: Device[] }>('devices.list')
-      .then((result) => setDevices(result.devices))
+      // Keep the same array when nothing changed, so polling does not re-render the dashboard.
+      .then((result) => setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices))
       .catch((reason: unknown) => notify(`devices.list: ${reasonText(reason)}`, 'bad'));
   }, [client, notify]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.hidden || listing.current) return;
+      listing.current = true;
+      void client.call<{ devices: Device[] }>('devices.list')
+        .then((result) => setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices))
+        .catch(() => { /* the next tick tries again */ })
+        .finally(() => { listing.current = false; });
+    }, POLL_MS);
+    return () => clearInterval(timer);
+  }, [client]);
 
   const refreshProject = useCallback(() => {
     void client.call<ProjectInfo>('project.info')
@@ -197,12 +221,21 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
   }, [open]);
 
   const context: DashboardContextValue = {
-    client, notify, devices, refreshDevices, deviceFilter, setDeviceFilter, project, refreshProject,
+    client, notify, devices, refreshDevices, showUnused, setShowUnused, active, refreshTick, deviceFilter, setDeviceFilter, project, refreshProject,
     entries, clearEntries: () => setEntries([]), networkEntries, fpsSamples, metro, setMetro, recordings, open,
   };
 
-  const iosCount = devices.filter((device) => device.platform === 'ios').length;
-  const androidCount = devices.filter((device) => device.platform === 'android').length;
+  const refreshAll = (): void => {
+    refreshDevices();
+    refreshProject();
+    refreshRecordings();
+    setRefreshTick((tick) => tick + 1);
+    notify('Refreshed', 'good');
+  };
+
+  const shown = showUnused ? devices : devices.filter((device) => !device.unused);
+  const iosCount = shown.filter((device) => device.platform === 'ios').length;
+  const androidCount = shown.filter((device) => device.platform === 'android').length;
   const bootedCount = devices.filter((device) => device.state === 'booted').length;
   const navEntry = (screen: (typeof SCREENS)[number]): ReactNode => {
     const isActive = active === screen.id;
@@ -229,6 +262,8 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
             <span className="hidden text-xs text-muted sm:inline">react native mission control</span>
           </div>
           <div className="flex items-center gap-4 font-mono text-xs text-muted">
+            <button type="button" onClick={refreshAll} title="Reload devices, apps, crashes and health checks"
+              className="rounded px-2 py-1 hover:bg-raised hover:text-inktext">↻ Refresh</button>
             <span className="hidden max-w-[40vw] truncate md:inline">{project?.name ?? '…'}</span>
             <span className="flex items-center gap-1.5 text-good"><span className="h-1.5 w-1.5 rounded-full bg-good" />daemon</span>
           </div>
@@ -257,14 +292,14 @@ function Dashboard({ client }: { client: WebRpcClient }): ReactNode {
                     className={`flex w-full items-center justify-between rounded px-2 py-1 font-mono text-xs transition-colors ${active === 'devices' && deviceFilter === filter ? 'text-accent' : 'text-muted hover:text-inktext'}`}
                   >
                     <span>{filter === 'all' ? 'All devices' : filter === 'ios' ? 'iOS' : 'Android'}</span>
-                    <span>{filter === 'all' ? devices.length : filter === 'ios' ? iosCount : androidCount}</span>
+                    <span>{filter === 'all' ? shown.length : filter === 'ios' ? iosCount : androidCount}</span>
                   </button>
                 ))}
               </div>
               {SCREENS.slice(1).map(navEntry)}
             </nav>
             <div className="space-y-1 border-t border-line px-4 py-3 font-mono text-[10px] text-muted">
-              <p>{devices.length} devices · {bootedCount} booted</p>
+              <p>{shown.length} devices · {bootedCount} booted</p>
               <p>metro {metro.status}</p>
             </div>
           </aside>

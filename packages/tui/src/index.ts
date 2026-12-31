@@ -60,6 +60,13 @@ interface NetworkStatus { available: boolean; reason?: string; targets: number; 
 interface StorageApp { id: string; platform: Platform; device: string }
 /** The same bundle id can exist on both platforms and on several devices. */
 const appKey = (app: StorageApp): string => `${app.platform}:${app.device}:${app.id}`;
+/** Names the copy of an app being edited, since the same app id can be installed on several devices. */
+function deviceLabel(devices: DeviceInfo[], platform: Platform, id: string): string {
+  const name = devices.find((device) => device.platform === platform && device.id === id)?.name;
+  const short = id.length > 14 ? id.slice(0, 8) : id;
+  const os = platform === 'ios' ? 'iOS' : 'Android';
+  return name && name !== id ? `${os} · ${name} (${short})` : `${os} · ${short}`;
+}
 type StorageKind = 'asyncstorage-json' | 'asyncstorage-sqlite' | 'sqlite' | 'mmkv';
 interface StorageSourceInfo { id: string; kind: StorageKind; path: string; available: boolean; reason?: string }
 interface StorageEntry { key: string; value: string }
@@ -153,6 +160,8 @@ function oneLine(value: string | undefined, max: number): string {
   return cut((value ?? '').replace(/\s+/g, ' ').trim(), max);
 }
 
+/** How often an open dashboard looks for devices and apps changed outside rnctl. */
+const POLL_MS = 5000;
 const MAX_LOGS = 200;
 const NETWORK_SESSION_ID = 'network';
 const DEVICE_REFRESH_METHODS = new Set([
@@ -173,7 +182,7 @@ const SCREENS: ReadonlyArray<{ id: ScreenId; label: string; key: string }> = [
 
 /** Second footer line: the keys that do something on the current screen. */
 const SCREEN_HINTS: Record<ScreenId, string> = {
-  devices: 'Devices: b/p boot · c cold · e erase · n new · z delete · v reverse · f install · a run · y stop · u uninstall · I/A build',
+  devices: 'Devices: h unused · b/p boot · c cold · e erase · n new · z delete · v reverse · f install · a run · y stop · u uninstall · I/A build',
   logs: 'Logs: 1-5 source · a app · u app default · f regex · e export · Tab tabs · w close · c clear',
   metro: 'Metro: s start · x stop · t restart · r reload · d dev menu · j DevTools · ↑↓ script · Enter run',
   environment: 'Environment: checks refresh when you open this screen',
@@ -798,9 +807,10 @@ function BroadcastScreen({ summary, darkEnabled, prompt, promptValue, onReload, 
   );
 }
 
-function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey, prompt, promptValue, confirmWrite, onSelectApp, onSelectSource, onSelectEntry }: {
+function StorageScreen({ step, apps, devices, appId, sources, sourceId, entries, entryKey, prompt, promptValue, confirmWrite, onSelectApp, onSelectSource, onSelectEntry }: {
   step: number;
   apps: StorageApp[] | undefined;
+  devices: DeviceInfo[];
   appId: string | null;
   sources: StorageSourceInfo[] | undefined;
   sourceId: string | null;
@@ -829,10 +839,13 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
     t(label, { fg: active ? C.text : C[tone], shrink: true, truncate: true }),
     t(meta, { fg: C.muted, dim: true, shrink: true, truncate: true }),
   );
+  const app = apps?.find((candidate) => appKey(candidate) === appId);
+  const target = app ? deviceLabel(devices, app.platform, app.device) : '';
   const list: ReactNode[] = prompt === 'storageEdit'
     ? confirmWrite
       ? [
         t(`Write key ${cut(entryKey ?? '', 28)}?`, { fg: C.warn, bold: true }),
+        t(`on ${target}`, { fg: C.warn }),
         t('y = confirm · N/esc = cancel', { fg: C.muted, dim: true }),
       ]
       : [
@@ -849,7 +862,7 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
           `app-${appKey(app)}`,
           appKey(app) === appId ? '▸' : ' ',
           app.id,
-          app.platform === 'ios' ? 'iOS' : 'AND',
+          deviceLabel(devices, app.platform, app.device),
           appKey(app) === appId,
           'text',
           () => onSelectApp(app),
@@ -894,6 +907,11 @@ function StorageScreen({ step, apps, appId, sources, sourceId, entries, entryKey
         t('›', { fg: C.muted }),
         t(step === 2 ? '▸3 Entries' : '3 Entries', { fg: step === 2 ? C.accent : C.muted }),
       ),
+      step > 0 && app
+        ? createElement('box', { flexDirection: 'column', flexShrink: 0 },
+          t(target, { fg: C.accent, bold: true, truncate: true }),
+          t(app.id, { fg: C.muted, truncate: true }))
+        : null,
       createElement(
         'scrollbox',
         { flexGrow: 1, flexBasis: 0, minHeight: 0, overflow: 'hidden', scrollY: true, scrollbarOptions: { visible: false, showArrows: false } },
@@ -1366,6 +1384,9 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
   const scriptsScroll = useRef<ScrollBoxRenderable | null>(null);
   const healthRequested = useRef(false);
   const [devices, setDevices] = useState<DeviceInfo[]>([]);
+  const [showUnused, setShowUnused] = useState(false);
+  const listingDevices = useRef(false);
+  const listingApps = useRef(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<DeviceFilter>('all');
   const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -1397,6 +1418,8 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
   const [storageSource, setStorageSource] = useState<string | null>(null);
   const [storageEntries, setStorageEntries] = useState<StorageEntry[]>([]);
   const [storageEntryKey, setStorageEntryKey] = useState<string | null>(null);
+  // Bumped on every app or source change, so a late reply from the previous device is dropped.
+  const storageSelection = useRef(0);
   const [confirmWrite, setConfirmWrite] = useState(false);
   const [perfCrashes, setPerfCrashes] = useState<PerfCrash[] | undefined>(undefined);
   const [selectedCrashId, setSelectedCrashId] = useState<string | null>(null);
@@ -1676,19 +1699,23 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
   };
 
   const refreshStorageApps = (): void => {
+    if (listingApps.current) return;
+    listingApps.current = true;
     void client.call<{ apps: StorageApp[] }>('storage.apps', {})
       .then((result) => {
         if (!mounted.current) return;
-        setStorageApps(result.apps);
+        setStorageApps((current) => JSON.stringify(current) === JSON.stringify(result.apps) ? current : result.apps);
         // Something is always highlighted, so Enter works without an arrow press first.
         setStorageApp((current) => current ?? (result.apps[0] ? appKey(result.apps[0]) : null));
       })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `storage.apps: ${reasonText(reason)}`, tone: 'bad' });
-      });
+      })
+      .finally(() => { listingApps.current = false; });
   };
 
   const openStorageApp = (app: StorageApp): void => {
+    const ticket = ++storageSelection.current;
     setStorageStep(1);
     setStorageApp(appKey(app));
     setStorageSources(undefined);
@@ -1697,12 +1724,12 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     setStorageEntryKey(null);
     void client.call<{ sources: StorageSourceInfo[] }>('storage.sources', { app: app.id, platform: app.platform, device: app.device })
       .then((result) => {
-        if (!mounted.current) return;
+        if (!mounted.current || ticket !== storageSelection.current) return;
         setStorageSources(result.sources);
         setStorageSource(result.sources[0]?.id ?? null);
       })
       .catch((reason: unknown) => {
-        if (mounted.current) setNotice({ text: `storage.sources: ${reasonText(reason)}`, tone: 'bad' });
+        if (mounted.current && ticket === storageSelection.current) setNotice({ text: `storage.sources: ${reasonText(reason)}`, tone: 'bad' });
       });
   };
 
@@ -1713,6 +1740,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     }
     const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
     if (!app) return;
+    const ticket = ++storageSelection.current;
     setStorageStep(2);
     setStorageSource(source.id);
     setStorageEntries([]);
@@ -1726,7 +1754,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
       limit: MAX_LOGS,
     })
       .then((result) => {
-        if (!mounted.current) return;
+        if (!mounted.current || ticket !== storageSelection.current) return;
         if (!result.available) {
           setNotice({ text: result.reason ?? 'Storage read is unavailable', tone: 'warn' });
           return;
@@ -1735,7 +1763,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
         setStorageEntryKey(result.entries[0]?.key ?? null);
       })
       .catch((reason: unknown) => {
-        if (mounted.current) setNotice({ text: `storage.read: ${reasonText(reason)}`, tone: 'bad' });
+        if (mounted.current && ticket === storageSelection.current) setNotice({ text: `storage.read: ${reasonText(reason)}`, tone: 'bad' });
       });
   };
 
@@ -1757,6 +1785,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     const source = storageSources?.find((candidate) => candidate.id === storageSource);
     const key = storageEntryKey;
     if (!app || !source || !key) { cancelStorageEdit(); return; }
+    const ticket = storageSelection.current;
     void client.call<{ written: boolean; key?: string; reason?: string }>('storage.write', {
       app: app.id,
       platform: app.platform,
@@ -1785,7 +1814,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
           limit: MAX_LOGS,
           terminate: false,
         })
-          .then((r) => { if (mounted.current && r.available) setStorageEntries(r.entries); })
+          .then((r) => { if (mounted.current && ticket === storageSelection.current && r.available) setStorageEntries(r.entries); })
           .catch(() => { /* status already reported the write */ });
       })
       .catch((reason: unknown) => {
@@ -2005,11 +2034,16 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
   };
 
   const refreshDevices = (): void => {
+    if (listingDevices.current) return;
+    listingDevices.current = true;
     void client.call<{ devices: DeviceInfo[] }>('devices.list')
-      .then((result) => { if (mounted.current) setDevices(result.devices); })
+      .then((result) => {
+        if (mounted.current) setDevices((current) => JSON.stringify(current) === JSON.stringify(result.devices) ? current : result.devices);
+      })
       .catch((reason: unknown) => {
         if (mounted.current) setNotice({ text: `devices.list: ${reasonText(reason)}`, tone: 'bad' });
-      });
+      })
+      .finally(() => { listingDevices.current = false; });
   };
 
   /** Device RPCs return { ok, message }; never infer success from a resolved promise. */
@@ -2133,7 +2167,9 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
     };
   }, [client]);
 
-  const groups = deviceGroups(devices.filter((device) => filter === 'all' || device.platform === filter));
+  const shownDevices = showUnused ? devices : devices.filter((device) => !device.unused);
+  const unusedCount = devices.filter((device) => device.unused).length;
+  const groups = deviceGroups(shownDevices.filter((device) => filter === 'all' || device.platform === filter));
   const ordered = groups.flatMap((group) => group.devices);
   // An emulator is listed by serial while running and by AVD name when off, so follow it by name.
   const lastSelected = useRef<DeviceInfo | undefined>(undefined);
@@ -2201,13 +2237,48 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
       });
   }, [active, client]);
 
+  // Devices and apps change outside rnctl (Xcode, Android Studio, a terminal), so re-read them while visible.
   useEffect(() => {
+    const timer = setInterval(refreshDevices, POLL_MS);
+    return () => clearInterval(timer);
+  }, [client]);
+  useEffect(() => {
+    if (active !== 'storage' || storageStep !== 0) return;
+    const timer = setInterval(refreshStorageApps, POLL_MS);
+    return () => clearInterval(timer);
+  }, [active, storageStep, client]);
+
+  const loadScreen = (): void => {
     if (active === 'logs') { refreshSources(); refreshNetworkStatus(); }
     if (active === 'storage') refreshStorageApps();
     if (active === 'perf') { refreshCrashes(); loadFpsSamples(); }
     if (active === 'tweaks') refreshTweakDevices();
     if (active === 'e2e') { refreshE2eFrameworks(); refreshE2eFlows(e2eFramework); refreshE2eStatus(); }
-  }, [active, client, e2eFramework]);
+  };
+  useEffect(loadScreen, [active, client, e2eFramework]);
+
+  /** R: reload whatever the visible screen shows. */
+  const refreshAll = (): void => {
+    refreshDevices();
+    loadScreen();
+    if (active === 'metro') {
+      void client.call<ProjectInfo>('project.info', { cwd: process.cwd() })
+        .then((result) => { if (mounted.current) setProject(result); })
+        .catch((reason: unknown) => { if (mounted.current) setNotice({ text: `project.info: ${reasonText(reason)}`, tone: 'bad' }); });
+    }
+    if (active === 'environment') {
+      void client.call<{ checks: HealthCheck[] }>('doctor.check')
+        .then((result) => { if (mounted.current) setHealth(result.checks); })
+        .catch((reason: unknown) => { if (mounted.current) setNotice({ text: `doctor.check: ${reasonText(reason)}`, tone: 'bad' }); });
+    }
+    if (active === 'storage' && storageStep > 0) {
+      const app = storageApps?.find((candidate) => appKey(candidate) === storageApp);
+      const source = storageSources?.find((candidate) => candidate.id === storageSource);
+      if (storageStep === 2 && source) openStorageSource(source);
+      else if (app) openStorageApp(app);
+    }
+    setNotice({ text: 'Refreshed', tone: 'good' });
+  };
 
   const tabIds: Array<string | null> = [null, ...sessions.map((session) => session.sessionId)];
   const cycleTabs = (step: number): void => {
@@ -2474,6 +2545,13 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
       return;
     }
     // Uppercase shortcuts keep lowercase i/a on their existing environment/run-app paths.
+    if (key.raw === 'R') { key.preventDefault(); refreshAll(); return; }
+    if (active === 'devices' && key.raw === 'h') {
+      key.preventDefault();
+      setShowUnused((current) => !current);
+      setNotice({ text: showUnused ? 'Unused simulators hidden' : `Showing ${unusedCount} unused simulators`, tone: 'muted' });
+      return;
+    }
     if (active === 'devices' && (key.raw === 'I' || key.raw === 'A')) {
       key.preventDefault();
       runBuild(key.raw === 'I' ? 'ios' : 'android');
@@ -2753,6 +2831,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
       screen = createElement(StorageScreen, {
         step: storageStep,
         apps: storageApps,
+        devices,
         appId: storageApp,
         sources: storageSources,
         sourceId: storageSource,
@@ -2871,8 +2950,8 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
   }
 
   const counts: Record<Platform, number> = {
-    ios: devices.filter((device) => device.platform === 'ios').length,
-    android: devices.filter((device) => device.platform === 'android').length,
+    ios: shownDevices.filter((device) => device.platform === 'ios').length,
+    android: shownDevices.filter((device) => device.platform === 'android').length,
   };
   const promptLabel = prompt === 'tweakLocation' ? 'Location (lat,lon)'
     : prompt === 'tweakBattery' ? 'Battery 0-100'
@@ -2937,7 +3016,7 @@ function Dashboard({ client, inputBlocked }: { client: RpcClient; inputBlocked: 
         justifyContent: 'center',
       },
       t(`${notice.tone === 'bad' ? '✗' : '›'} ${notice.text}`, { fg: C[notice.tone], truncate: true }),
-      t(`${active === 'logs' ? '←→/6-0' : '1-9/0/←→'} screens · ↑↓ · q quit`, {
+      t(`${active === 'logs' ? '←→/6-0' : '1-9/0/←→'} screens · ↑↓ · R refresh · q quit`, {
         fg: C.muted,
         dim: true,
         truncate: true,

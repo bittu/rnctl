@@ -42,7 +42,7 @@ function shortMessage(message: string): string {
 }
 
 export default function LogsSection(): ReactNode {
-  const { client, notify, entries, clearEntries, networkEntries } = useDashboard();
+  const { client, notify, entries, clearEntries, networkEntries, refreshTick } = useDashboard();
   const [sources, setSources] = useState<LogSource[]>([]);
   const [panes, setPanes] = useState<Pane[]>([{ key: 'all', label: 'All', sourceId: 'all', level: '', regex: '' }]);
   const [view, setView] = useState<'logs' | 'network'>('logs');
@@ -62,7 +62,7 @@ export default function LogsSection(): ReactNode {
     void client.call<{ entries: NetworkEntry[] }>('network.list', { limit: 200 })
       .then((result) => setNetworkRows(result.entries.map(redactEntry)))
       .catch((reason: unknown) => notify(`network.list: ${reasonText(reason)}`, 'bad'));
-  }, [client, notify]);
+  }, [client, notify, refreshTick]);
 
   const closePane = (pane: Pane): void => {
     if (pane.sessionId) {
